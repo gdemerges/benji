@@ -7,6 +7,7 @@ réunion conservée alors que non est le pire des états (cf. benji/ui/CLAUDE.md
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -234,7 +235,8 @@ def test_reveler_les_logs_retombe_sur_le_dossier(monkeypatch, tmp_path, qapp):
     monkeypatch.setattr(tray_mod, "log_file_path", lambda: tmp_path / "absent.log")
     monkeypatch.setattr(tray_mod, "log_dir", lambda: tmp_path)
     tray_mod.reveal_logs()
-    assert opened == [str(tmp_path)]
+    # Path, pas str : QUrl rend des « / » là où Windows écrit des « \\ ».
+    assert [Path(p) for p in opened] == [tmp_path]
 
 
 # --- petits widgets -------------------------------------------------------------
