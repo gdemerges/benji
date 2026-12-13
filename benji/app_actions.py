@@ -1,0 +1,181 @@
+"""Les gestes de l'utilisateur sur la réunion en cours, d'où qu'ils viennent.
+
+Pause du micro, accord de conservation, moment marqué, nouvelle réunion,
+nommage d'un locuteur, terme appris : chacun peut partir de la fenêtre, du
+tray, d'un raccourci global ou du bus d'affichage. C'est ici que l'état est
+**unifié** — sinon accorder depuis le menu laisserait le bandeau de la fenêtre
+affirmer le contraire.
+
+Mixin de `BenjiApplication` (cf. `benji/app.py`) : il lit l'état que les phases
+de démarrage y ont posé (`capture`, `vad`, `display_queue`, `transcriber`,
+`consent`, `overlay`, `main_window`, `cfg`) et n'en crée aucun.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+from queue import Full
+
+from benji.speaker_intro import detect_self_name
+
+log = logging.getLogger(__name__)
+
+
+class UserActionsMixin:
+    @property
+    def _gate(self):
+        """Le portillon de conservation, local ou remote. None s'il n'y en a pas."""
+        if self.consent is not None:
+            return self.consent
+        return getattr(getattr(self, "transcriber", None), "consent", None)
+
+    @property
+    def _consent(self):
+        """Portillon de conservation encore fermé, s'il y en a un.
+
+        None quand l'accord est déjà donné — ou d'office, avec
+        `confirm_before_saving` désactivé : rien n'est alors à demander.
+        """
+        consent = self._gate
+        if consent is None or consent.armed:
+            return None
+        return consent
+
+    def _mark_moment(self) -> bool:
+        """Marque le moment présent. Faux si rien n'a encore été transcrit.
+
+        Passe par la fenêtre quand elle existe (la marque doit *se voir* sur la
+        ligne de temps), sinon écrit directement dans le registre — l'overlay
+        seul reste un mode d'usage complet.
+        """
+        if self.main_window is not None:
+            return self.main_window.live_tab.mark_moment()
+        from benji import meetings
+
+        return meetings.add_mark() is not None
+
+    def _learn_term(self, term: str) -> bool:
+        """Apprend un terme du glossaire et l'arme sur le moteur en cours."""
+        if self.transcriber is None:
+            return False
+        return self.transcriber.learn_term(term)
+
+    @property
+    def _has_consent_gate(self) -> bool:
+        return self._gate is not None
+
+    def _is_saving(self) -> bool:
+        consent = self._gate
+        return bool(consent.armed) if consent is not None else True
+
+    def _on_speaker_named_in_history(self, meeting_id: str, label: str, name: str) -> None:
+        """Un nom posé dans la fenêtre Réunions vaut pour le direct, si c'est
+        la réunion en cours : sinon le Live et les sous-titres continueraient
+        d'afficher « A » pour quelqu'un qu'on vient de nommer."""
+        from benji import meetings
+
+        if meeting_id != meetings.current_meeting_id():
+            return
+        if self.main_window is not None:
+            self.main_window.live_tab.set_speaker_name(label, name)  # relaie à l'overlay
+        elif self.overlay is not None:
+            self.overlay.set_speaker_name(label, name)
+
+    def _on_display_event(self, item) -> None:
+        """Quelqu'un se présente : son étiquette devient son prénom.
+
+        « Bonjour, je m'appelle Guillaume » nomme le locuteur de la phrase,
+        comme un clic sur « A » l'aurait fait — Live, sous-titres et réunion.
+        Un nom déjà posé n'est **jamais** remplacé : ni celui qu'on a tapé, ni
+        un premier nom détecté (une réplique mal attribuée par la diarisation
+        ne doit pas rebaptiser quelqu'un en pleine réunion).
+        """
+        if not isinstance(item, dict) or item.get("type") != "final_text":
+            return
+        if item.get("drop") or item.get("corrected"):
+            return
+        label = item.get("speaker")
+        if not label or self.overlay is None or self.overlay.speaker_name(label):
+            return
+        name = detect_self_name(item.get("text", ""))
+        if name is None:
+            return
+        # Ni le nom ni le texte dans le log : c'est du contenu de réunion.
+        log.info("Locuteur nommé d'après sa présentation")
+        if self.main_window is not None:
+            self.main_window.live_tab.set_speaker_name(label, name)  # relaie à l'overlay
+        else:
+            self.overlay.set_speaker_name(label, name)
+        # Écouter n'est pas garder : le nom ne va sur disque qu'avec l'accord.
+        if self._is_saving():
+            from benji import meetings
+
+            try:
+                meetings.name_speaker(label, name)
+            except Exception:
+                log.exception("Nom de locuteur non persisté")
+
+    def _on_new_meeting(self) -> None:
+        """Nouvelle réunion : l'accord est à redemander, le bandeau revient.
+
+        Les noms de locuteurs repartent de zéro : « A » ne désigne plus
+        forcément la même personne.
+        """
+        if self.main_window is not None:
+            self.main_window.live_tab.clear_speaker_names()
+        if self.overlay is not None:
+            self.overlay.clear_speaker_names()
+        consent = self._gate
+        if consent is None:
+            return
+        consent.reset(armed=not self.cfg.stt.confirm_before_saving)
+        if self.main_window is not None:
+            self.main_window.live_tab.set_consent_pending(not consent.armed)
+
+    def _save_meeting(self) -> int:
+        """Accorde la conservation de la réunion en cours. Retourne le versé.
+
+        Appelable depuis la fenêtre **ou** le tray : c'est ici que l'état est
+        unifié, sinon accorder depuis le menu laisserait le bandeau de la
+        fenêtre affirmer le contraire.
+        """
+        consent = self._consent
+        versees = consent.arm() if consent is not None else 0
+        if self.main_window is not None:
+            self.main_window.live_tab.set_consent_pending(False)
+        return versees
+
+    def toggle_pause(self) -> bool:
+        """Bascule la pause micro. Retourne le nouvel état (True = en pause).
+
+        La pause ferme réellement le stream d'entrée (l'indicateur micro macOS
+        s'éteint). Appelé depuis le tray et la fenêtre principale — thread Qt.
+
+        La capture système suit le micro : mettre en pause doit tout arrêter,
+        sinon le voyant micro éteint laisserait croire que plus rien n'est
+        transcrit alors que la réunion continuerait de l'être.
+        """
+        if self.capture.is_paused:
+            self.capture.resume()
+            if self.system_capture is not None:
+                self.system_capture.start()
+        else:
+            self.capture.pause()
+            if self.system_capture is not None:
+                self.system_capture.stop()
+            # L'énoncé en cours ne se terminera pas de lui-même : le VAD le clôt
+            # (sinon, à la reprise, la phrase suivante lui était recollée —
+            # parfois des minutes plus tard).
+            if self.vad is not None:
+                self.vad.request_flush()
+            # Éteindre l'indicateur « en écoute » de l'UI. **Sans bloquer** : on
+            # est sur le thread Qt, celui-là même qui vide display_queue — un
+            # `put` bloquant sur une file pleine figeait l'app pour de bon.
+            if self.display_queue is not None:
+                with contextlib.suppress(Full):
+                    self.display_queue.put_nowait({"type": "vad_status", "speaking": False})
+        paused = self.capture.is_paused
+        if self.main_window is not None:
+            self.main_window.set_paused(paused)
+        return paused
