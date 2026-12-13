@@ -120,3 +120,7 @@
 - **Contexte après coupure forcée** : un message de `transcribe_queue` peut porter `context_s` (cf. `benji/audio/CLAUDE.md`). `drop_context_words` (pure) retire les mots dont le milieu tombe dans ce contexte ; les horodatages restent relatifs au tampon complet, même base de temps que les étendues de diarisation.
 
 `VADConfig.partial_growth_factor` est à 0 (cadence fixe) : le frein progressif protégeait du coût de Whisper et ne faisait plus que rendre le direct poussif.
+
+## Banc de non-régression (`benji/bench/`)
+
+`uv run python -m benji.bench [CORPUS] [--final-engine …] [--save r.json] [--baseline r.json]` — rejoue des paires `nom.wav` (mono 16 kHz) + `nom.txt` (référence) à travers la **vraie chaîne** (Silero VAD → `Transcriber`, moteurs préchauffés) et sort WER, CER, latences partielles/finales p50/p95, nombre de finals repris par Whisper et facteur temps réel. À lancer avant/après tout réglage STT (seuils de `language.py`, VAD, moteur). Le corpus vit dans les données utilisateur (`…/Benji/bench`), **jamais dans le dépôt** ; un `glossary.txt` à sa racine remplace le glossaire de l'utilisateur. Le JSON sauvegardé ne contient aucun texte (testé). Rappel : un corpus `say` ne fait pas dériver Parakeet — il valide la plomberie et la latence, pas l'hybride.
