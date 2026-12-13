@@ -46,22 +46,32 @@ class LiveSummarizer:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
-            try:
-                # Cantonné à la réunion en cours : un résumé « live » ne doit
-                # pas mélanger ce qui vient d'être dit avec la réunion précédente.
-                meeting_id = meetings.current_meeting_id()
-                entries = [
-                    e for e in self.history.get_since(self._last_run_at)
-                    if meeting_id is None or e.get("meeting") == meeting_id
-                ]
-                if len(entries) < self.min_new_entries:
-                    continue
-                if self.on_summary_start is not None:
-                    self.on_summary_start(datetime.now())
-                summary = summarize(entries, on_token=self.on_summary_chunk)
-                if summary:
-                    now = datetime.now()
-                    self.on_summary(summary, now)
-                    self._last_run_at = now
-            except Exception as e:
-                log.error("Error: %s", e)
+            self._tick()
+
+    def _tick(self) -> None:
+        """Une passe : résume ce qui a été dit depuis la précédente, s'il y a de quoi."""
+        try:
+            # Le curseur avance jusqu'à l'instant de la **lecture**, pas jusqu'à
+            # la fin de la génération : ce qui est dit pendant que le modèle
+            # rédige (plusieurs secondes) porte un horodatage antérieur, et
+            # aurait sinon échappé à tous les résumés suivants.
+            read_at = datetime.now()
+            # Cantonné à la réunion en cours : un résumé « live » ne doit
+            # pas mélanger ce qui vient d'être dit avec la réunion précédente.
+            meeting_id = meetings.current_meeting_id()
+            entries = [
+                e for e in self.history.get_since(self._last_run_at)
+                if meeting_id is None or e.get("meeting") == meeting_id
+            ]
+            if len(entries) < self.min_new_entries:
+                return
+            if self.on_summary_start is not None:
+                self.on_summary_start(datetime.now())
+            summary = summarize(entries, on_token=self.on_summary_chunk)
+            if summary:
+                self.on_summary(summary, datetime.now())
+                self._last_run_at = read_at
+        except Exception as e:
+            # Pas de texte ici : `e` vient du modèle ou de l'historique, jamais
+            # du contenu — mais un résumé raté ne doit pas tuer le fil.
+            log.error("Résumé en direct impossible : %s", type(e).__name__)
