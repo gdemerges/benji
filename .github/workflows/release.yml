@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-14  # Apple Silicon — matches the mlx target
+    runs-on: macos-15  # Apple Silicon — matches the mlx target (macos-14 retiré par GitHub)
     steps:
       - uses: actions/checkout@v4
 
