@@ -21,7 +21,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from benji import meetings
+from benji import clock, meetings
 from benji.paths import user_path
 
 # Au-delà du plafond, on ne tronque qu'une fois ce surplus accumulé : la
@@ -49,7 +49,7 @@ class TranscriptionHistory:
         (`benji/recording.py`). Une réunion ouverte par cette entrée commence
         alors à cet instant, pas à celui du clic.
         """
-        said_at = timestamp or datetime.now()
+        said_at = timestamp or clock.now()
         entry = {
             "timestamp": said_at.isoformat(),
             "text": text,
@@ -118,7 +118,7 @@ class TranscriptionHistory:
         entries = []
         for entry in self._iter_entries():
             try:
-                if datetime.fromisoformat(entry["timestamp"]) >= since:
+                if clock.parse(entry["timestamp"]) >= since:
                     entries.append(entry)
             except (KeyError, TypeError, ValueError):
                 continue

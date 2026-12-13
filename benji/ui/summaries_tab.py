@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from benji import clock
 from benji.ui.style import FONT_UI, current_theme
 from benji.ui.widgets.icons import clipboard_icon, folder_arrow_icon
 from benji.ui.widgets.pending_item import PendingItem
@@ -212,8 +213,8 @@ class SummariesTab(QWidget):
         if path and not path.startswith(_PENDING_PREFIX) and not path.startswith(_HEADER_PREFIX):
             try:
                 self._render_markdown(Path(path).read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except (OSError, UnicodeDecodeError):
+                pass  # supprimé entre-temps : la sélection sera rafraîchie
 
     def _refresh_item_widget_themes(self) -> None:
         for i in range(self.list_widget.count()):
@@ -282,12 +283,12 @@ class SummariesTab(QWidget):
     def _dt_from_path(p: Path) -> datetime:
         m = _SUMMARY_FILENAME.search(p.name)
         if m:
-            return datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
-        return datetime.fromtimestamp(p.stat().st_mtime)
+            return clock.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+        return clock.from_timestamp(p.stat().st_mtime)
 
     @staticmethod
     def _group_label(d: date) -> str:
-        today = date.today()
+        today = clock.today()
         if d == today:
             return "Aujourd'hui"
         if d == today - timedelta(days=1):
@@ -313,7 +314,7 @@ class SummariesTab(QWidget):
                 if not line or line.endswith(":"):
                     continue
                 return (line[:90] + "…") if len(line) > 90 else line
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             pass
         return ""
 
@@ -343,7 +344,7 @@ class SummariesTab(QWidget):
         try:
             text = Path(path).read_text(encoding="utf-8")
             self._render_markdown(text)
-        except Exception as e:
+        except (OSError, UnicodeDecodeError) as e:
             self.preview.setPlainText(f"Erreur de lecture : {e}")
 
     def _copy_selected(self) -> None:

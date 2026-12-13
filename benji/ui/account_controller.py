@@ -64,7 +64,7 @@ class AccountController(QObject):
                         raise RuntimeError("Service Benji injoignable — réessaie dans un instant.")
                     raise RuntimeError("Session expirée — reconnecte-toi.")
                 fn(token)
-            except Exception as e:  # réseau, 401/402, backend down…
+            except Exception as e:  # noqa: BLE001 — réseau/HTTP : remonté par signal (réseau, 401/402, backend down…)
                 log.warning("Facturation: %s", e)
                 self.failed.emit(str(e))
 

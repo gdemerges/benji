@@ -231,7 +231,7 @@ class BenjiApplication:
             import sounddevice as sd
 
             devices = list(sd.query_devices())
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — PortAudio
             log.warning("Audio système : énumération des périphériques impossible (%s)", e)
             return
 

@@ -164,7 +164,7 @@ class Transcriber:
                     pass
                 log.info("Préchauffage de %s en %.0f ms",
                          backend.name, (time.monotonic() - t0) * 1000)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — préchauffage facultatif
                 log.warning("Préchauffage de %s ignoré : %s", backend.name, e)
 
     def _reset_partial_state(self) -> None:
@@ -391,7 +391,7 @@ class Transcriber:
                 window_s=self.config.diarization_window_s,
                 hop_s=self.config.diarization_hop_s,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — diarisation best-effort
             log.warning("Diarisation ignorée : %s", e)
             return []
 
@@ -406,7 +406,7 @@ class Transcriber:
             return []
         try:
             return future.result(timeout=timeout) or []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — diarisation best-effort (timeout compris)
             log.warning("Diarisation abandonnée (%s) — segment sans locuteur", e)
             return []
 
@@ -461,7 +461,7 @@ class Transcriber:
             seq, text, speaker = item
             try:
                 corrected = correct(text, language=self.config.language)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — correction LLM : le texte brut reste
                 log.warning("LLM correction skipped: %s", e)
                 corrected = text
             self.consent.add(corrected, speaker=speaker)
@@ -489,7 +489,7 @@ class Transcriber:
                 # Ensure the overlay doesn't keep partial words from a failed segment.
                 try:
                     self.display_queue.put({"type": "final_text", "text": "", "drop": True})
-                except Exception:
+                except Full:
                     pass
                 # Reset streaming state so the next segment starts clean.
                 self._reset_partial_state()

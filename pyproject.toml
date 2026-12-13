@@ -102,7 +102,26 @@ line-length = 100
 # Conservative, high-signal set: pyflakes (F), import sorting (I),
 # pycodestyle warnings (W), and pyupgrade (UP). Line length (E501) is left
 # off on purpose — several lines are intentionally long. Ratchet up later.
-select = ["F", "I", "W", "UP"]
+# BLE : un `except Exception` se justifie (cf. per-file-ignores, sinon `noqa`
+# avec sa raison sur la ligne) — il cachait des bugs dans des lectures de
+# fichier. DTZ : l'heure passe par `benji/clock.py`, seul gardien de la
+# convention « heure locale sans fuseau » des fichiers de données.
+select = ["F", "I", "W", "UP", "BLE", "DTZ"]
+
+[tool.ruff.lint.per-file-ignores]
+# Frontières système (ctypes, pyobjc, PortAudio, WebSocket des fournisseurs) :
+# la règle y est de dégrader en silence — un raccourci, une vibrancy ou un
+# périphérique absent est une gêne, une app qui ne démarre pas est une panne.
+"benji/hotkeys/*.py" = ["BLE001"]
+"benji/audio/*.py" = ["BLE001"]
+"benji/ui/overlay.py" = ["BLE001"]
+"benji/ui/style.py" = ["BLE001"]
+"benji/main.py" = ["BLE001"]
+"benji/onboarding.py" = ["BLE001"]
+"backend/app/stt/*.py" = ["BLE001"]
+# Les tests fabriquent des dates fixes et des doubles qui lèvent n'importe quoi.
+"tests/**" = ["BLE001", "DTZ"]
+"backend/tests/**" = ["BLE001", "DTZ"]
 
 [tool.uv]
 # Deux dépendances transitives lourdes, déclarées en dur par nos moteurs mais

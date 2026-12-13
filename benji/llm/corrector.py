@@ -40,7 +40,7 @@ def _ensure_loaded() -> bool:
 
             _model, _tokenizer = model_cache.load(MODEL_ID)
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — chargement mlx-lm : désactive la correction
             log.warning("Disabled (%s)", e)
             _load_failed = True
             return False
@@ -79,6 +79,6 @@ def correct(text: str, language: str | None = "fr") -> str:
         if not corrected or len(corrected) > 2 * len(text) + 40:
             return text
         return corrected
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — inférence : le texte brut reste
         log.warning("Skipped: %s", e)
         return text

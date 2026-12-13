@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
+
+from benji import clock
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ def _stream(model, tokenizer, prompt: str, on_token: Callable[[str], None]) -> s
             chunks.append(piece)
             try:
                 on_token(piece)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — callback de l'appelant
                 log.warning("on_token callback failed: %s", e)
     return "".join(chunks).strip()
 
@@ -219,7 +220,7 @@ def save_summary(summary: str, entries: list[dict] | None = None) -> Path:
     cache_dir = _summaries_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    timestamp = datetime.now()
+    timestamp = clock.now()
     stem = f"summary_{timestamp.strftime('%Y%m%d_%H%M%S')}"
     filename = f"{stem}.md"
     # Deux résumés dans la même seconde (réunion + direct) : le second écrasait

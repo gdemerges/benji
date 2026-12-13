@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
+from benji import clock
 from benji.ui.style import FONT_MONO, FONT_UI, current_theme
 from benji.ui.widgets.waveform import WaveformDot
 
@@ -101,7 +102,7 @@ class StatusPill(QWidget):
     def _title(self) -> str:
         try:
             return (self._title_provider() or "").strip()
-        except Exception:
+        except Exception:  # noqa: BLE001 — callback appelé en peinture
             return ""
 
     def _refresh_wave(self) -> None:
@@ -119,7 +120,7 @@ class StatusPill(QWidget):
             title = self._title() or "Aucune réunion en cours"
             if title != self.status_label.text():
                 self.status_label.setText(title)
-        delta: timedelta = datetime.now() - self._session_start
+        delta: timedelta = clock.now() - self._session_start
         total = int(delta.total_seconds())
         h, rem = divmod(total, 3600)
         m, s = divmod(rem, 60)

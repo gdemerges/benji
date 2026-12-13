@@ -139,12 +139,7 @@ def test_le_versement_garde_l_heure_ou_c_etait_dit(monkeypatch):
 
     instants = iter([datetime(2026, 9, 24, 10, 0), datetime(2026, 9, 24, 10, 3)])
 
-    class _Clock:
-        @staticmethod
-        def now():
-            return next(instants)
-
-    monkeypatch.setattr(recording, "datetime", _Clock)
+    monkeypatch.setattr(recording.clock, "now", lambda: next(instants))
     h = FakeHistory()
     c = RecordingConsent(h)
     c.add("Premier point.")

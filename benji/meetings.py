@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from benji import clock
 from benji.paths import user_path
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ def _parse_marks(raw) -> list[datetime]:
     out = []
     for value in raw:
         try:
-            out.append(datetime.fromisoformat(value))
+            out.append(clock.parse(value))
         except (TypeError, ValueError):
             continue
     return sorted(out)
@@ -86,8 +87,8 @@ class Meeting:
             return cls(
                 id=str(raw["id"]),
                 title=str(raw.get("title") or ""),
-                started_at=datetime.fromisoformat(raw["started_at"]),
-                ended_at=datetime.fromisoformat(ended) if ended else None,
+                started_at=clock.parse(raw["started_at"]),
+                ended_at=clock.parse(ended) if ended else None,
                 # Registre écrit avant les noms de locuteurs : absent, pas invalide.
                 speakers={str(k): str(v) for k, v in speakers.items()}
                 if isinstance(speakers, dict) else {},
@@ -123,7 +124,7 @@ class MeetingStore:
 
     def start(self, title: str | None = None, *, now: datetime | None = None) -> Meeting:
         """Clôt la réunion ouverte (s'il y en a une) et en ouvre une nouvelle."""
-        started = now or datetime.now()
+        started = now or clock.now()
         meeting = Meeting(
             id=uuid.uuid4().hex,
             title=(title or "").strip() or default_title(started),
@@ -139,7 +140,7 @@ class MeetingStore:
         return meeting
 
     def end(self, meeting_id: str, *, now: datetime | None = None) -> None:
-        stamp = (now or datetime.now()).isoformat()
+        stamp = (now or clock.now()).isoformat()
 
         def mutate(entry: dict) -> None:
             if entry.get("ended_at") is None:
@@ -302,7 +303,7 @@ def add_mark(at: datetime | None = None, meeting_id: str | None = None) -> datet
     target = meeting_id or current_meeting_id()
     if target is None:
         return None
-    stamp = at or datetime.now()
+    stamp = at or clock.now()
     store().add_mark(target, stamp)
     return stamp
 
@@ -327,7 +328,7 @@ def marked_indices(entries, marks) -> set[int]:
     stamps = []
     for i, entry in enumerate(entries):
         try:
-            stamps.append((datetime.fromisoformat(entry["timestamp"]), i))
+            stamps.append((clock.parse(entry["timestamp"]), i))
         except (KeyError, TypeError, ValueError):
             continue
     stamps.sort()

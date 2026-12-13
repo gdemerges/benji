@@ -127,7 +127,7 @@ class RemoteSTTClient:
         while True:
             try:
                 raw = conn.recv()
-            except Exception:  # connexion fermée
+            except Exception:  # noqa: BLE001 — WebSocket fermée, sous toutes ses formes (connexion fermée)
                 return
             if raw is None:
                 return
@@ -204,7 +204,7 @@ class RemoteSTTClient:
             connected = False
             try:
                 connected = self._run_one_connection()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — boucle de reconnexion : ne meurt pas
                 log.warning("Connexion STT distante en échec: %s", e)
             if connected:
                 delay = self._backoff_initial  # reset après connexion réussie

@@ -156,7 +156,7 @@ class PyannoteSpeakerTagger:
             waveform = torch.from_numpy(audio.astype(np.float32)).unsqueeze(0)
             emb = self._inference({"waveform": waveform, "sample_rate": sample_rate})
             emb = np.asarray(emb).flatten()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — inférence pyannote
             log.warning("pyannote inference failed: %s", e)
             return None
 
@@ -192,7 +192,7 @@ def build_tagger(backend: str, max_speakers: int = 4) -> DiarizationBackend:
             # pyannote irait chercher ses poids sur le Hub : pas sans accord.
             onboarding.ensure_allowed("pyannote/embedding")
             return PyannoteSpeakerTagger(max_speakers=max_speakers)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — pyannote absent/refusé : repli hauteur
             log.warning("pyannote unavailable (%s), falling back to pitch", e)
     return SpeakerTagger()
 

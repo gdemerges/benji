@@ -89,7 +89,7 @@ async def transcribe(ws: WebSocket) -> None:
     try:
         session = make_session(start)
         await session.open()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — fournisseur STT : erreurs non typées, renvoyées au client
         log.warning("STT session open failed: %s", e)
         await _send(ws, {"type": "error", "code": "upstream_error", "message": str(e)})
         await ws.close()
@@ -131,7 +131,7 @@ async def transcribe(ws: WebSocket) -> None:
                     break
     except WebSocketDisconnect:
         pass
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — fournisseur tombé en route : clore proprement et compter l'audio
         # Provider tombé en cours de route (réseau, fermeture côté Deepgram/Grok) :
         # on sort proprement pour que l'audio déjà transcrit soit bien compté.
         log.warning("STT session failed: %s", e)

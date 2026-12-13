@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from benji import clock
+
 SUPPORTED_FORMATS = ("txt", "md", "srt")
 
 # Ce qui distingue une ligne marquée dans un document exporté. Lisible partout,
@@ -64,9 +66,9 @@ def _sorted_with_text(entries: list[dict]) -> list[dict]:
 
     def key(entry: dict) -> datetime:
         try:
-            return datetime.fromisoformat(entry["timestamp"])
+            return clock.parse(entry["timestamp"])
         except (KeyError, ValueError, TypeError):
-            return datetime.min
+            return clock.EARLIEST
 
     return sorted(kept, key=key)
 
@@ -79,7 +81,7 @@ def to_txt(entries: list[dict], speaker_names: dict[str, str] | None = None,
     lines = []
     for i, entry in enumerate(rows):
         try:
-            ts = datetime.fromisoformat(entry["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
+            ts = clock.parse(entry["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
             prefix = f"[{ts}] "
         except (KeyError, ValueError, TypeError):
             prefix = ""
@@ -99,7 +101,7 @@ def to_markdown(entries: list[dict], speaker_names: dict[str, str] | None = None
         return "# Transcription\n\n_Aucune transcription._\n"
 
     try:
-        day = datetime.fromisoformat(rows[0]["timestamp"]).strftime("%Y-%m-%d")
+        day = clock.parse(rows[0]["timestamp"]).strftime("%Y-%m-%d")
         title = f"# Transcription — {day}"
     except (KeyError, ValueError, TypeError):
         title = "# Transcription"
@@ -107,8 +109,8 @@ def to_markdown(entries: list[dict], speaker_names: dict[str, str] | None = None
     blocks = [title, ""]
     for i, entry in enumerate(rows):
         try:
-            clock = datetime.fromisoformat(entry["timestamp"]).strftime("%H:%M:%S")
-            meta = f"`{clock}`"
+            heure = clock.parse(entry["timestamp"]).strftime("%H:%M:%S")
+            meta = f"`{heure}`"
         except (KeyError, ValueError, TypeError):
             meta = ""
         speaker = _display_speaker(entry, speaker_names)
@@ -146,7 +148,7 @@ def to_srt(entries: list[dict], speaker_names: dict[str, str] | None = None,
         return ""
 
     try:
-        times = [datetime.fromisoformat(e["timestamp"]) for e in rows]
+        times = [clock.parse(e["timestamp"]) for e in rows]
     except (KeyError, ValueError, TypeError):
         return ""
     base = times[0]

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from benji import meetings
+from benji import clock, meetings
 from benji.ui.style import FONT_UI, current_theme
 from benji.ui.widgets.chat_item import ChatItem
 
@@ -36,7 +36,7 @@ _GROUP_GAP = timedelta(minutes=3)
 
 def _parse_ts(entry: dict) -> datetime | None:
     try:
-        return datetime.fromisoformat(entry["timestamp"])
+        return clock.parse(entry["timestamp"])
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -96,7 +96,7 @@ class TranscriptView(QWidget):
         """Recompose entièrement la vue à partir d'entrées d'historique."""
         self._clear()
         rows = [e for e in entries if e.get("text", "").strip()]
-        rows.sort(key=lambda e: _parse_ts(e) or datetime.min)
+        rows.sort(key=lambda e: _parse_ts(e) or clock.EARLIEST)
 
         self.empty.setVisible(not rows)
         self.scroll.setVisible(bool(rows))
@@ -111,7 +111,7 @@ class TranscriptView(QWidget):
         last_time: datetime | None = None
         last_minute: str | None = None
         for entry in rows:
-            ts = _parse_ts(entry) or datetime.min
+            ts = _parse_ts(entry) or clock.EARLIEST
             raw_speaker = entry.get("speaker")
             # Le nom donné est un **affichage** : passé comme étiquette, il
             # changeait la couleur du locuteur au moment où on le nommait.

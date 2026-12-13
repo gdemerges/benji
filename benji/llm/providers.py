@@ -104,7 +104,7 @@ class CloudSummaryProvider:
                 if on_token is not None:
                     try:
                         on_token(delta)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 — callback de l'appelant
                         log.warning("on_token callback failed: %s", e)
 
         return "".join(chunks).strip() or None
@@ -190,7 +190,7 @@ class RemoteSummaryProvider:
                                 if on_token is not None:
                                     try:
                                         on_token(piece)
-                                    except Exception as e:
+                                    except Exception as e:  # noqa: BLE001 — callback de l'appelant
                                         log.warning("on_token callback failed: %s", e)
                         elif event == "error":
                             raise RuntimeError(

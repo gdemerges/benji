@@ -364,7 +364,7 @@ class MainWindow(QMainWindow):
     def _refresh_summarize_enabled(self) -> None:
         try:
             has_history = bool(self._current_entries())
-        except Exception:
+        except OSError:
             has_history = False
         idle = self._pending_summary_id is None
         self.summarize_btn.setEnabled(has_history and idle)
@@ -465,7 +465,7 @@ class MainWindow(QMainWindow):
         if geom is not None:
             try:
                 self.restoreGeometry(geom)
-            except Exception:
+            except TypeError:  # valeur QSettings d'un autre type (fichier altéré)
                 self.resize(960, 640)
         else:
             self.resize(960, 640)

@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from benji import onboarding
+from benji import clock, onboarding
 from benji.ui.style import (
     FONT_DISPLAY,
     FONT_UI,
@@ -145,14 +145,13 @@ class OnboardingWindow(QDialog):
         ligne de temps, les noms en colonne, la ligne qui s'écrit. C'est la
         page que l'utilisateur verra dans une minute.
         """
-        from datetime import datetime
 
         from benji.ui.widgets.chat_item import ChatItem
         from benji.ui.widgets.partial_bubble import PartialBubble
         from benji.ui.widgets.sheet import Sheet
 
         sheet = Sheet(margins=(10, 12, 16, 10))
-        at = datetime.now().replace(hour=14, minute=32)
+        at = clock.now().replace(hour=14, minute=32)
         self._specimen_items = [
             ChatItem("On part sur le 21 pour la mise en production ?",
                      ts=at, speaker="A", name="Marie"),

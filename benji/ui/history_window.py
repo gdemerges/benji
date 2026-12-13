@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from benji import export, meetings, search
+from benji import clock, export, meetings, search
 from benji.history import TranscriptionHistory
 from benji.stats import SessionStats
 from benji.ui.style import (
@@ -148,7 +148,7 @@ class HistoryWindow(QWidget):
                  summary_provider=None):
         super().__init__()
         self.history = TranscriptionHistory()
-        self.session_start = session_start or datetime.now()
+        self.session_start = session_start or clock.now()
         self.stats = stats
         # Provider de résumé de l'app (cf. llm/providers.py). None = modèle local.
         self._summary_provider = summary_provider
@@ -727,7 +727,7 @@ class HistoryWindow(QWidget):
                 self._summary_error.emit("Impossible de générer un résumé.")
                 return
             path = save_summary(summary, entries)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — fil de résumé : sinon bouton figé
             # Sans ce filet, le fil mourait en silence et le bouton restait
             # figé sur « Génération… » jusqu'au redémarrage.
             log.warning("Résumé de réunion en échec : %s", e)

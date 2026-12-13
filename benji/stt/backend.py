@@ -271,7 +271,7 @@ class FasterWhisperBackend:
             import ctranslate2
 
             has_cuda = ctranslate2.get_cuda_device_count() > 0
-        except Exception:
+        except Exception:  # noqa: BLE001 — sonde CUDA de ctranslate2
             has_cuda = False
         device, compute_type = _faster_whisper_device(has_cuda)
 
@@ -352,7 +352,7 @@ class HybridFinalBackend:
             # consommé depuis le thread appelant, sinon l'inférence repartirait
             # sur le mauvais stream MLX.
             rescued = self._slow_pool().submit(lambda: list(self.slow.transcribe(audio))).result()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — repli Whisper : Parakeet reste
             log.warning("Repli Whisper impossible (%s) — on garde Parakeet", e)
             yield from words
             return

@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from benji import clock
 from benji.ui.style import (
     FONT_UI,
     current_theme,
@@ -75,7 +76,7 @@ class ChatItem(QWidget):
         moment où on le nomme."""
         super().__init__(parent)
         self._text = text
-        self._ts = ts or datetime.now()
+        self._ts = ts or clock.now()
         self._speaker = speaker
         self._name = name
         self._marked = False

@@ -71,12 +71,7 @@ def test_ce_qui_est_dit_pendant_la_generation_n_est_pas_perdu(monkeypatch):
                   T0 + timedelta(seconds=30), T0 + timedelta(seconds=40),
                   T0 + timedelta(seconds=41), T0 + timedelta(seconds=60)])
 
-    class FakeDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return next(clock)
-
-    monkeypatch.setattr(live_mod, "datetime", FakeDatetime)
+    monkeypatch.setattr(live_mod.clock, "now", lambda: next(clock))
 
     def slow_summarize(entries, on_token=None):
         seen.append([e["text"] for e in entries])

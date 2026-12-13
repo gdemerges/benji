@@ -8,8 +8,8 @@ import math
 import os
 import threading
 from collections import Counter, deque
-from datetime import datetime
 
+from benji import clock
 from benji.logging_config import log_dir
 
 log = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ _MAX_HISTORY = 20
 
 class SessionStats:
     def __init__(self, max_latency_samples: int = 500):
-        self.session_start = datetime.now()
+        self.session_start = clock.now()
         self._lock = threading.Lock()
         self._segments = 0
         self._audio_seconds = 0.0
@@ -72,7 +72,7 @@ class SessionStats:
         with self._lock:
             p50, p95 = self._percentiles(self._final_latencies_ms)
             pp50, pp95 = self._percentiles(self._partial_latencies_ms)
-            duration = (datetime.now() - self.session_start).total_seconds()
+            duration = (clock.now() - self.session_start).total_seconds()
             return {
                 "session_duration_s": duration,
                 "segments": self._segments,

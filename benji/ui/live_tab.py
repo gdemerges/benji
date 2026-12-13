@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from benji import meetings, search
+from benji import clock, meetings, search
 from benji.stt.postprocessing import join_words
 from benji.ui.style import (
     FONT_UI,
@@ -490,7 +490,7 @@ class LiveTab(QWidget):
         # Ligne trop ancienne ou inconnue : on ignore (jamais de doublon).
 
     def _append_final(self, text: str, speaker: str | None = None, seq=None) -> None:
-        now = datetime.now()
+        now = clock.now()
         new_group = (
             self._last_time is None
             or speaker != self._last_speaker

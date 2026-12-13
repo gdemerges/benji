@@ -21,6 +21,8 @@ import logging
 import threading
 from datetime import datetime
 
+from benji import clock
+
 log = logging.getLogger(__name__)
 
 # Ce qu'on garde en mémoire en attendant l'accord. Au-delà, les plus anciennes
@@ -66,7 +68,7 @@ class RecordingConsent:
             if self._armed:
                 self._history.add(text, speaker=speaker)
                 return
-            self._pending.append((text, speaker, datetime.now()))
+            self._pending.append((text, speaker, clock.now()))
             if len(self._pending) > _MAX_PENDING:
                 del self._pending[: len(self._pending) - _MAX_PENDING]
 

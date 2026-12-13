@@ -89,7 +89,7 @@ def _query_input_devices() -> list[dict]:
         import sounddevice as sd
 
         return list(sd.query_devices())
-    except Exception:
+    except Exception:  # noqa: BLE001 — PortAudio
         return []
 
 
@@ -388,7 +388,7 @@ class PreferencesDialog(QDialog):
 
         try:
             devices = find_loopback_devices(list(self._device_lister()))
-        except Exception:
+        except Exception:  # noqa: BLE001 — lister injecté
             devices = []
 
         self._system_device.clear()

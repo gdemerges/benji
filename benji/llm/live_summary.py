@@ -9,7 +9,7 @@ from datetime import datetime
 
 log = logging.getLogger(__name__)
 
-from benji import meetings
+from benji import clock, meetings
 from benji.history import TranscriptionHistory
 from benji.llm.summarizer import summarize
 
@@ -55,7 +55,7 @@ class LiveSummarizer:
             # la fin de la génération : ce qui est dit pendant que le modèle
             # rédige (plusieurs secondes) porte un horodatage antérieur, et
             # aurait sinon échappé à tous les résumés suivants.
-            read_at = datetime.now()
+            read_at = clock.now()
             # Cantonné à la réunion en cours : un résumé « live » ne doit
             # pas mélanger ce qui vient d'être dit avec la réunion précédente.
             meeting_id = meetings.current_meeting_id()
@@ -66,12 +66,12 @@ class LiveSummarizer:
             if len(entries) < self.min_new_entries:
                 return
             if self.on_summary_start is not None:
-                self.on_summary_start(datetime.now())
+                self.on_summary_start(clock.now())
             summary = summarize(entries, on_token=self.on_summary_chunk)
             if summary:
-                self.on_summary(summary, datetime.now())
+                self.on_summary(summary, clock.now())
                 self._last_run_at = read_at
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — un résumé raté ne tue pas le fil
             # Pas de texte ici : `e` vient du modèle ou de l'historique, jamais
             # du contenu — mais un résumé raté ne doit pas tuer le fil.
             log.error("Résumé en direct impossible : %s", type(e).__name__)

@@ -111,7 +111,7 @@ def suggest_title(entries: list[dict]) -> str:
             messages, tokenize=False, add_generation_prompt=True
         )
         raw = mlx_runner.generate(model, tokenizer, prompt, 24)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — inférence mlx-lm
         log.warning("Titre automatique indisponible (%s)", e)
         return ""
     return clean_title(raw)
@@ -156,7 +156,7 @@ class MeetingTitler:
         while not self._stop.wait(self.interval):
             try:
                 self.tick()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — fil du titreur : ne meurt pas
                 log.warning("Titre automatique ignoré (%s)", e)
 
     def tick(self) -> bool:

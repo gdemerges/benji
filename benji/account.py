@@ -54,14 +54,15 @@ def _jwt_exp(token: str) -> int | None:
         payload += "=" * (-len(payload) % 4)  # padding base64url
         data = json.loads(base64.urlsafe_b64decode(payload))
         return int(data["exp"])
-    except Exception:
+    except (ValueError, KeyError, TypeError, IndexError):
+        # ValueError couvre base64 (binascii.Error) et JSON (JSONDecodeError).
         return None
 
 
 def _error_message(resp) -> str:
     try:
         return resp.json().get("error", {}).get("message") or f"HTTP {resp.status_code}"
-    except Exception:
+    except (ValueError, AttributeError):  # corps non JSON, ou JSON sans objet
         return f"HTTP {resp.status_code}"
 
 
@@ -88,7 +89,7 @@ class CredentialStore:
             if isinstance(keyring.get_keyring(), _FailKeyring):
                 return None  # pas de backend réel (ex. CI headless) → fichier
             return keyring
-        except Exception:
+        except Exception:  # noqa: BLE001 — backends keyring tiers, erreurs non typées
             return None
 
     def load(self) -> dict | None:
@@ -96,7 +97,7 @@ class CredentialStore:
         if kr is not None:
             try:
                 raw = kr.get_password(_KEYRING_SERVICE, _KEYRING_USER)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — backends keyring tiers
                 log.debug("keyring load échoué, fallback fichier : %s", e)
                 raw = None
             if raw:
@@ -111,7 +112,7 @@ class CredentialStore:
                     kr.set_password(_KEYRING_SERVICE, _KEYRING_USER, json.dumps(legacy))
                     self._path.unlink(missing_ok=True)
                     log.info("Jetons migrés du fichier vers le trousseau système.")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — backends keyring tiers
                     log.debug("Migration vers keyring échouée : %s", e)
             return legacy
         return self._load_file()
@@ -124,7 +125,7 @@ class CredentialStore:
                 # Pas de copie en clair sur le disque une fois dans le trousseau.
                 self._path.unlink(missing_ok=True)
                 return
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — backends keyring tiers
                 log.warning("keyring save échoué, fallback fichier : %s", e)
         self._save_file(data)
 
@@ -133,7 +134,7 @@ class CredentialStore:
         if kr is not None:
             try:
                 kr.delete_password(_KEYRING_SERVICE, _KEYRING_USER)
-            except Exception:
+            except Exception:  # noqa: BLE001 — backends keyring tiers
                 pass
         self._path.unlink(missing_ok=True)
 
