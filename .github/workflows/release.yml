@@ -27,11 +27,27 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      # Module Rust de capture directe de l'audio système (native/benji-tap).
+      # Hors de pyproject.toml : `uv sync` n'a ainsi jamais besoin de Rust. Les
+      # `uv run` suivants le conservent (ils ne retirent pas les paquets en plus).
+      # cargo est préinstallé sur l'image macOS de GitHub.
+      - name: Build benji-tap
+        run: |
+          uvx "maturin>=1.9,<2" build --release --locked \
+            --manifest-path native/benji-tap/Cargo.toml \
+            --interpreter .venv/bin/python --out "$RUNNER_TEMP/wheels"
+          uv pip install "$RUNNER_TEMP"/wheels/benji_tap-*.whl
+
       - name: Install create-dmg
         run: brew install create-dmg
 
       - name: Build .app
         run: uv run --with pyinstaller pyinstaller --noconfirm packaging/benji.spec
+
+      # L'import est optionnel côté app : sans ce contrôle, un module oublié
+      # passerait inaperçu et le DMG réclamerait de nouveau BlackHole.
+      - name: Check benji-tap is bundled
+        run: find dist/Benji.app -name 'benji_tap*.so' | grep .
 
       # Import the Developer ID cert into a throwaway keychain. Skipped when the
       # secret is absent, so the workflow still produces an unsigned DMG.
