@@ -1,0 +1,29 @@
+[package]
+name = "benji-tap"
+version = "0.1.0"
+edition = "2021"
+description = "Prototype : audio système macOS via process tap Core Audio, sans pilote de boucle"
+publish = false
+
+[lib]
+name = "benji_tap"
+# `rlib` pour que `cargo test` puisse lier les modules purs.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Activée par maturin : sans elle, `cargo test` se lie à libpython.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py312"] }
+numpy = "0.30"
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+
+[profile.release]
+lto = true
+strip = true
