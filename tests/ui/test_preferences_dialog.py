@@ -232,3 +232,10 @@ def test_les_sections_defilent_et_les_boutons_restent_visibles(qapp, tmp_path):
     screen = dlg.screen().availableGeometry().height()
     assert dlg.height() <= screen
     dlg.close()
+
+
+def test_process_tap_hint_does_not_ask_for_a_driver(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr("benji.audio.system_capture.process_tap_available", lambda: True)
+    dlg = _audio_dialog(tmp_path, _devices("MacBook Pro Microphone"))
+    assert "Aucun pilote à installer" in dlg._hint_audio.text()
+    assert "BlackHole" not in dlg._hint_audio.text()

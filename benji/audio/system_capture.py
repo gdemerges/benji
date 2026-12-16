@@ -213,6 +213,46 @@ class SystemAudioCapture:
                 pass
 
 
+def _process_tap_module():
+    """Module natif `benji_tap` (cf. native/benji-tap), ou None.
+
+    Optionnel : absent du paquet, ou macOS antérieur à 14.2, on garde le pilote
+    de boucle.
+    """
+    try:
+        import benji_tap
+    except ImportError:
+        return None
+    return benji_tap if benji_tap.supported() else None
+
+
+def process_tap_available() -> bool:
+    return _process_tap_module() is not None
+
+
+def open_process_tap(sample_rate: int = 16000):
+    """Démarre la capture directe du son de la machine, sans pilote de boucle.
+
+    L'objet rendu a la surface de `SystemAudioCapture`. None = indisponible ou
+    refusé, à l'appelant de se replier.
+    """
+    module = _process_tap_module()
+    if module is None:
+        return None
+    tap = module.SystemTap(sample_rate)
+    if not tap.start():
+        log.warning("Audio système : capture directe impossible (%s)", tap.last_error)
+        return None
+    # Autorisation refusée = silence sans erreur côté macOS : ce log est le seul
+    # endroit où le rappeler.
+    log.info(
+        "Audio système capté directement (%d Hz). Si rien n'est transcrit : Réglages "
+        "Système > Confidentialité > Enregistrement audio du système.",
+        tap.source_rate,
+    )
+    return tap
+
+
 class AudioMixer:
     """Additionne le flux micro et le flux système vers `audio_queue`.
 

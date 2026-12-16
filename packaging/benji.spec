@@ -92,6 +92,8 @@ if sys.platform == "darwin":
         bundle_identifier="dev.benji.subtitles",
         info_plist={
             "NSMicrophoneUsageDescription": "Benji needs the microphone to transcribe speech in real time.",
+            # Process tap (native/benji-tap) : sans cette clé, macOS livre du silence.
+            "NSAudioCaptureUsageDescription": "Benji needs system audio to transcribe the other participants of a call.",
             "LSUIElement": True,  # hide dock icon (menu-bar accessory app)
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,

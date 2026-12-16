@@ -223,27 +223,16 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
         l'utilisateur, il peut disparaître d'une session à l'autre — ça ne doit
         jamais empêcher l'app de démarrer.
         """
-        from benji.audio.loopback import select_loopback
-        from benji.audio.system_capture import AudioMixer, SystemAudioCapture
+        from benji.audio.system_capture import AudioMixer, open_process_tap
 
-        try:
-            import sounddevice as sd
-
-            devices = list(sd.query_devices())
-        except Exception as e:  # noqa: BLE001 — PortAudio
-            log.warning("Audio système : énumération des périphériques impossible (%s)", e)
-            return
-
-        device = select_loopback(devices, self.cfg.audio.system_audio_device)
-        if device is None:
-            log.warning(
-                "Audio système activé mais aucun périphérique de boucle trouvé — "
-                "micro seul. Installer BlackHole puis router la sortie."
-            )
-            return
-
-        system = SystemAudioCapture(device.name, sample_rate=self.cfg.audio.sample_rate)
-        if not system.start():
+        # Un périphérique choisi à la main dans les Préférences prime sur la
+        # capture directe ; sinon celle-ci évite d'avoir à installer un pilote.
+        system = None
+        if not self.cfg.audio.system_audio_device:
+            system = open_process_tap(self.cfg.audio.sample_rate)
+        if system is None:
+            system = self._open_loopback()
+        if system is None:
             return
 
         self.system_capture = system
@@ -254,6 +243,30 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
             system_gain=self.cfg.audio.system_audio_gain,
             stats=self.stats,
         )
+
+    def _open_loopback(self):
+        """Capture via un pilote de boucle (BlackHole…), ou None."""
+        from benji.audio.loopback import select_loopback
+        from benji.audio.system_capture import SystemAudioCapture
+
+        try:
+            import sounddevice as sd
+
+            devices = list(sd.query_devices())
+        except Exception as e:  # noqa: BLE001 — PortAudio
+            log.warning("Audio système : énumération des périphériques impossible (%s)", e)
+            return None
+
+        device = select_loopback(devices, self.cfg.audio.system_audio_device)
+        if device is None:
+            log.warning(
+                "Audio système activé mais aucun périphérique de boucle trouvé — "
+                "micro seul. Installer BlackHole puis router la sortie."
+            )
+            return None
+
+        system = SystemAudioCapture(device.name, sample_rate=self.cfg.audio.sample_rate)
+        return system if system.start() else None
 
     def _create_qapp(self) -> None:
         self.app = QApplication(sys.argv)

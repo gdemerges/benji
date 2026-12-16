@@ -42,6 +42,9 @@ def isolated_home(tmp_path, monkeypatch):
     # Hors ligne, l'appel échoue tout de suite et le test pointe le vrai oubli.
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    # Sur un poste où `benji_tap` est installé, les tests capteraient le vrai son
+    # de la machine. None fait échouer l'import, comme si le module manquait.
+    monkeypatch.setitem(sys.modules, "benji_tap", None)
 
     from benji import meetings
 

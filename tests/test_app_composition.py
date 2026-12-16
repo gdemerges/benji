@@ -186,6 +186,66 @@ def test_system_capture_open_failure_falls_back_to_mic_only(monkeypatch):
     assert app.capture[1] is app.audio_queue
 
 
+def _install_fake_tap(monkeypatch, *, supported=True, starts=True):
+    import sys
+    import types
+
+    class FakeTap:
+        source_rate = 48_000
+        last_error = None if starts else "refus simulé"
+
+        def __init__(self, sample_rate):
+            self.sample_rate = sample_rate
+            self.ring = self
+
+        def start(self):
+            return starts
+
+    module = types.SimpleNamespace(supported=lambda: supported, SystemTap=FakeTap)
+    monkeypatch.setitem(sys.modules, "benji_tap", module)
+    return FakeTap
+
+
+def _build_with_tap(monkeypatch, device=None, **tap):
+    from benji.config import AudioConfig
+
+    _stub_qt_free_pipeline(monkeypatch)
+    fake = _install_fake_tap(monkeypatch, **tap)
+
+    class FakeLoopback:
+        def __init__(self, name, sample_rate=16000):
+            self.ring = None
+
+        def start(self):
+            return True
+
+    monkeypatch.setattr("benji.audio.system_capture.SystemAudioCapture", FakeLoopback)
+    monkeypatch.setattr("sounddevice.query_devices", lambda: _fake_devices("BlackHole 2ch"))
+    app = BenjiApplication(
+        AppConfigs(audio=AudioConfig(system_audio=True, system_audio_device=device))
+    )
+    app._build_pipeline()
+    return app, fake, FakeLoopback
+
+
+def test_process_tap_is_preferred_over_the_loopback(monkeypatch):
+    app, fake, _ = _build_with_tap(monkeypatch)
+    assert isinstance(app.system_capture, fake)
+    assert app.mixer.system is app.system_capture
+    assert app.capture[1] is app.mixer.mic_queue
+
+
+def test_explicit_device_wins_over_the_process_tap(monkeypatch):
+    app, _, loopback = _build_with_tap(monkeypatch, device="BlackHole")
+    assert isinstance(app.system_capture, loopback)
+
+
+def test_unsupported_or_failing_tap_falls_back_to_the_loopback(monkeypatch):
+    for tap in ({"supported": False}, {"starts": False}):
+        app, _, loopback = _build_with_tap(monkeypatch, **tap)
+        assert isinstance(app.system_capture, loopback)
+
+
 def test_shutdown_is_idempotent_with_system_audio(monkeypatch):
     """shutdown() est appelé sur un chemin d'erreur comme en sortie normale."""
     from benji.config import AudioConfig

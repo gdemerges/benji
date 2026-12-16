@@ -385,6 +385,7 @@ class PreferencesDialog(QDialog):
         routage, qui est l'étape que tout le monde oublie).
         """
         from benji.audio.loopback import find_loopback_devices
+        from benji.audio.system_capture import process_tap_available
 
         try:
             devices = find_loopback_devices(list(self._device_lister()))
@@ -399,7 +400,13 @@ class PreferencesDialog(QDialog):
         self._select_data(self._system_device, self._audio.system_audio_device)
 
         reliable = [d for d in devices if d.is_reliable]
-        if reliable:
+        if process_tap_available():
+            self._hint_audio.setText(
+                "Aucun pilote à installer : en détection automatique, Benji capte "
+                "directement tout le son du Mac. macOS demandera l'autorisation au "
+                "premier démarrage. Effet au prochain démarrage."
+            )
+        elif reliable:
             self._hint_audio.setText(
                 f"Détecté : {reliable[0].name}. Dans Réglages Son, choisissez un "
                 "périphérique multi-sortie combinant vos enceintes et cette boucle — "
