@@ -178,3 +178,15 @@ def test_une_phrase_dite_pendant_le_versement_n_est_pas_perdue():
 
     assert written == ["avant", "pendant"]
     assert c.pending_count == 0
+
+
+def test_l_attente_se_resume_sans_son_contenu():
+    c = RecordingConsent(FakeHistory())
+    assert c.pending_span() is None
+    c.add("Bonjour.")
+    c.add("Au revoir.")
+    count, chars, since = c.pending_span()
+    assert (count, chars) == (2, 18)
+    assert since == c._pending[0][2]
+    c.arm()
+    assert c.pending_span() is None

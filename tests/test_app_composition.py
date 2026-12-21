@@ -386,6 +386,10 @@ class _Recorder:
     def clear_speaker_names(self):
         self.calls.append(("clear",))
 
+    def take_pending_marks(self):
+        self.calls.append(("take_marks",))
+        return []
+
 
 def test_un_nom_pose_dans_les_reunions_atteint_le_direct(monkeypatch):
     from types import SimpleNamespace
@@ -429,7 +433,7 @@ def test_une_nouvelle_reunion_oublie_les_noms_partout():
 
     app._on_new_meeting()
 
-    assert live.calls == [("clear",)]
+    assert live.calls == [("clear",), ("take_marks",)]
     assert overlay.calls == [("clear",)]
 
 

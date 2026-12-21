@@ -111,6 +111,27 @@ def test_entrees_optionnelles_absentes_sans_leur_callback(messages):
     assert texts[-1] == "Quitter Benji"
 
 
+def test_nouvelle_reunion_laisse_d_abord_regler_l_attente(messages):
+    started = meetings.current_meeting()
+    seen = []
+    tray = _tray(before_new_meeting=lambda: seen.append(meetings.current_meeting_id()))
+    _action(tray, "nouvelle réunion").trigger()
+    assert seen == [started.id]
+
+
+def test_quitter_rend_la_main_a_l_arret_propre(messages, monkeypatch, qapp):
+    """Un `os._exit(0)` suivait `quit()` : `shutdown()` ne tournait jamais."""
+    import os
+
+    from PySide6.QtCore import QTimer
+
+    monkeypatch.setattr(os, "_exit", lambda code: pytest.fail("process tué"))
+    tray = _tray()
+    QTimer.singleShot(0, _action(tray, "quitter benji").trigger)
+    QTimer.singleShot(2000, lambda: qapp.exit(1))  # filet : « Quitter » sans effet
+    assert qapp.exec() == 0
+
+
 class FakeSession:
     def __init__(self, authenticated, email="marie@example.org"):
         self.is_authenticated = authenticated

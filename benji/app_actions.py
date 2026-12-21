@@ -17,9 +17,14 @@ import contextlib
 import logging
 from queue import Full
 
+from benji import clock
 from benji.speaker_intro import detect_self_name
 
 log = logging.getLogger(__name__)
+
+# En deçà, il n'y a pas de réunion à perdre : quelques mots captés en ouvrant
+# Benji pour changer un réglage ne valent pas une question à la fermeture.
+_MIN_CHARS_TO_ASK = 80
 
 
 class UserActionsMixin:
@@ -53,7 +58,15 @@ class UserActionsMixin:
             return self.main_window.live_tab.mark_moment()
         from benji import meetings
 
-        return meetings.add_mark() is not None
+        at = clock.now()
+        if meetings.add_mark(at) is not None:
+            return True
+        # Des phrases attendent l'accord : la marque attend avec elles.
+        gate = self._gate
+        if gate is None or not gate.pending_count:
+            return False
+        self._pending_marks.append(at)
+        return True
 
     def _learn_term(self, term: str) -> bool:
         """Apprend un terme du glossaire et l'arme sur le moteur en cours."""
@@ -122,8 +135,10 @@ class UserActionsMixin:
         Les noms de locuteurs repartent de zéro : « A » ne désigne plus
         forcément la même personne.
         """
+        self._pending_marks.clear()
         if self.main_window is not None:
             self.main_window.live_tab.clear_speaker_names()
+            self.main_window.live_tab.take_pending_marks()
         if self.overlay is not None:
             self.overlay.clear_speaker_names()
         consent = self._gate
@@ -142,9 +157,54 @@ class UserActionsMixin:
         """
         consent = self._consent
         versees = consent.arm() if consent is not None else 0
+        self._persist_early_gestures()
         if self.main_window is not None:
             self.main_window.live_tab.set_consent_pending(False)
         return versees
+
+    def _persist_early_gestures(self) -> None:
+        """Verse les prénoms et les marques posés avant l'accord.
+
+        On se présente et on nomme au **début** d'une réunion, donc souvent avant
+        d'avoir cliqué « Enregistrer » : faute de réunion ouverte, ces gestes
+        restaient à l'écran et n'atteignaient jamais le registre.
+        """
+        from benji import meetings
+
+        if not self._is_saving() or meetings.current_meeting_id() is None:
+            return
+        marks, self._pending_marks = self._pending_marks, []
+        if self.main_window is not None:
+            marks += self.main_window.live_tab.take_pending_marks()
+        try:
+            for at in marks:
+                meetings.add_mark(at)
+            if self.overlay is not None:
+                # L'overlay reçoit tous les noms, d'où qu'ils viennent.
+                known = meetings.speaker_names()
+                for label, name in self.overlay.speaker_names().items():
+                    if known.get(label) != name:
+                        meetings.name_speaker(label, name)
+        except Exception:
+            log.exception("Noms ou marques non persistés")
+
+    def _settle_pending(self, *, closing: bool = False) -> None:
+        """Demande s'il faut garder ce qui attend, avant que ce soit perdu.
+
+        Appelé à la fermeture et avant une nouvelle réunion, les deux seuls
+        moments où l'attente disparaît. Sans réponse, rien n'est écrit.
+        """
+        consent = self._consent
+        span = consent.pending_span() if consent is not None else None
+        if span is None or span[1] < _MIN_CHARS_TO_ASK or not self._ask_before_losing:
+            return
+        from benji.ui.keep_dialog import ask_keep
+
+        count, _, since = span
+        if ask_keep(count, since, closing=closing):
+            self._save_meeting()
+        else:
+            log.info("Conservation refusée — %d entrée(s) abandonnée(s)", count)
 
     def toggle_pause(self) -> bool:
         """Bascule la pause micro. Retourne le nouvel état (True = en pause).

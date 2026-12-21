@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -54,6 +54,10 @@ _TAB_KEY = "main_window/tab_index"
 
 
 class MainWindow(QMainWindow):
+    # Fermer cette fenêtre-là quitte Benji (cf. app_shutdown.py) ; « Réduire »
+    # la cache sans la fermer.
+    closed = Signal()
+
     def __init__(
         self,
         bus,
@@ -95,6 +99,8 @@ class MainWindow(QMainWindow):
                 lambda msg: QMessageBox.warning(self, "Benji", f"Action impossible : {msg}")
             )
         self._pending_summary_id: str | None = None
+        # Réunion dont on sait déjà qu'elle a des phrases (cf. _has_entries).
+        self._meeting_with_entries: str | None = None
         self._has_unread_summary = False
         self._vibrancy_applied = False
         self._vibrancy_active = False
@@ -229,6 +235,7 @@ class MainWindow(QMainWindow):
             return
         versees = self._on_save_meeting()
         self.live_tab.set_consent_pending(False)
+        self._refresh_summarize_enabled()
         log.info("Conservation accordée depuis la fenêtre (%s entrée(s))", versees)
 
     def _apply_theme(self) -> None:
@@ -361,9 +368,27 @@ class MainWindow(QMainWindow):
             return []
         return self._history.get_for_meeting(meeting_id)
 
+    def _has_entries(self) -> bool:
+        """La réunion en cours a-t-elle au moins une phrase conservée ?
+
+        Demandé à chaque phrase, sur le thread Qt : relire tout l'historique pour
+        ça coûtait de plus en plus cher à mesure qu'il grandit. Une fois la
+        réponse « oui », elle vaut pour toute la réunion.
+        """
+        from benji import meetings
+
+        meeting_id = meetings.current_meeting_id()
+        if meeting_id is None:
+            return False
+        if meeting_id != self._meeting_with_entries:
+            if not self._current_entries():
+                return False
+            self._meeting_with_entries = meeting_id
+        return True
+
     def _refresh_summarize_enabled(self) -> None:
         try:
-            has_history = bool(self._current_entries())
+            has_history = self._has_entries()
         except OSError:
             has_history = False
         idle = self._pending_summary_id is None
@@ -478,3 +503,4 @@ class MainWindow(QMainWindow):
         s.setValue(_GEOM_KEY, self.saveGeometry())
         s.setValue(_TAB_KEY, self.segmented.currentIndex())
         super().closeEvent(event)
+        self.closed.emit()

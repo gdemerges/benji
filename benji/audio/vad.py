@@ -381,6 +381,10 @@ class VADProcessor:
                 continue
             self._handle_flush_request()
             if chunk is None:
+                # Quitter en pleine phrase : comme à la pause, plus aucun silence
+                # ne viendra la clore. Ce qui a été dit part en final.
+                if self.is_speaking:
+                    self._flush_segment(is_final=True)
                 break
             self.process_chunk(chunk)
         log.info("Processing stopped")

@@ -63,6 +63,17 @@ class RecordingConsent:
     def pending_count(self) -> int:
         return len(self._pending)
 
+    def pending_span(self) -> tuple[int, int, datetime] | None:
+        """(phrases, caractères, heure de la première) en attente, ou None.
+
+        De quoi demander « garder cette réunion ? » sans exposer le contenu.
+        """
+        with self._lock:
+            if not self._pending:
+                return None
+            chars = sum(len(text) for text, _, _ in self._pending)
+            return len(self._pending), chars, self._pending[0][2]
+
     def add(self, text: str, speaker: str | None = None) -> None:
         with self._lock:
             if self._armed:
@@ -94,7 +105,8 @@ class RecordingConsent:
         """Nouvelle réunion : l'accord ne se reporte pas d'une réunion à l'autre.
 
         Ce qui restait en attente est abandonné — il appartenait à la réunion
-        qu'on vient de quitter, et personne n'a demandé à le garder.
+        qu'on vient de quitter. L'app a posé la question juste avant (cf.
+        `UserActionsMixin._settle_pending`) : ici, la réponse était non.
         """
         with self._lock:
             self._armed = armed

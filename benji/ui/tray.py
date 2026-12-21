@@ -111,6 +111,7 @@ def build_tray(
     save_meeting=None,
     is_saving=None,
     on_new_meeting=None,
+    before_new_meeting=None,
 ) -> QSystemTrayIcon:
     """show_main_window: callable() — when present, adds an 'Afficher fenêtre' item
     that invokes this callback. The caller is expected to route through the
@@ -132,6 +133,9 @@ def build_tray(
     — état courant, relu à l'ouverture du menu. Le raccourci du tray existe parce
     que la décision de garder se prend souvent sans quitter la visio, donc sans
     aller chercher la fenêtre (cf. benji/recording.py).
+
+    before_new_meeting: callable() — appelé avant d'ouvrir une nouvelle réunion,
+    tant que ce qui attend l'accord peut encore être gardé.
     """
     tray = QSystemTrayIcon(_make_icon())
     tray.setToolTip("Benji — live subtitles")
@@ -209,6 +213,8 @@ def build_tray(
     def _start_new_meeting() -> None:
         from benji import meetings
 
+        if before_new_meeting is not None:
+            before_new_meeting()
         meeting = meetings.start_meeting()
         # L'accord de conservation ne se reporte pas d'une réunion à l'autre :
         # avoir accepté de garder celle de ce matin ne dit rien de la suivante.
@@ -281,13 +287,10 @@ def build_tray(
 
 
 def _make_quit_action(menu: QMenu) -> QAction:
-    def _hard_quit():
-        import os
-        QApplication.quit()
-        # Belt-and-suspenders: daemon threads (VAD/STT/watchdog) may hold the
-        # event loop a beat longer than desired with a tray icon active.
-        os._exit(0)
-
+    # `quit()` et rien d'autre. Un `os._exit(0)` suivait : `exec()` ne rendait
+    # jamais la main et `shutdown()` ne tournait pas — réunion jamais close,
+    # corrections en attente et statistiques perdues. Le filet contre un fil qui
+    # traîne est dans `main.py`, une fois tout enregistré.
     quit_action = QAction("Quitter Benji", menu)
-    quit_action.triggered.connect(_hard_quit)
+    quit_action.triggered.connect(QApplication.quit)
     return quit_action

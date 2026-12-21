@@ -354,7 +354,8 @@ def test_marquer_designe_la_derniere_chose_dite(qtbot, monkeypatch):
     import benji.ui.live_tab as live_tab_mod
 
     marques = []
-    monkeypatch.setattr(live_tab_mod.meetings, "add_mark", lambda: marques.append(1))
+    monkeypatch.setattr(live_tab_mod.meetings, "add_mark",
+                        lambda at: marques.append(at) or at)
     tab = LiveTab()
     qtbot.addWidget(tab)
     tab.on_event(_final("Une phrase.", "A", 1))
@@ -364,7 +365,8 @@ def test_marquer_designe_la_derniere_chose_dite(qtbot, monkeypatch):
 
     items = _items(tab)
     assert [i.marked for i in items] == [False, True]
-    assert marques == [1]
+    assert len(marques) == 1
+    assert tab.take_pending_marks() == []
 
 
 def test_marquer_sans_rien_de_transcrit_ne_fait_rien(qtbot, monkeypatch):
@@ -493,3 +495,35 @@ def test_une_nouvelle_reunion_oublie_les_noms(qtbot):
 
     assert _items(tab)[0].speaker_label.text() == "Alice"  # passé inchangé
     assert _items(tab)[-1].speaker_label.text() == "A"     # « A » n'est plus Alice
+
+
+def test_une_marque_posee_avant_l_accord_attend_avec_les_phrases(qtbot):
+    tab = LiveTab()
+    qtbot.addWidget(tab)
+    tab.on_event(_final("Le chiffre important.", "A", 1))
+    assert tab.mark_moment() is True  # aucune réunion ouverte : rien au registre
+    assert len(tab.take_pending_marks()) == 1
+    assert tab.take_pending_marks() == []
+
+
+def test_le_bandeau_compte_ce_qui_est_en_jeu(qtbot):
+    tab = LiveTab()
+    qtbot.addWidget(tab)
+    tab.set_consent_pending(True)
+    assert "rien n'est encore conservé" in tab.consent.label.text()
+    tab.on_event(_final("Une.", "A", 1))
+    assert tab.consent.label.text().startswith("1 phrase transcrite,")
+    tab.on_event(_final("Deux.", "A", 2))
+    assert tab.consent.label.text().startswith("2 phrases")
+    tab.set_consent_pending(True)  # nouvelle réunion
+    assert "rien n'est encore conservé" in tab.consent.label.text()
+
+
+def test_la_recherche_du_direct_trouve_un_prenom(qtbot):
+    tab = LiveTab()
+    qtbot.addWidget(tab)
+    tab.on_event(_final("Le budget est validé.", "A", 1))
+    tab.on_event(_final("Le budget est court.", "B", 2))
+    tab.set_speaker_name("A", "Marie")
+    tab.search_field.setText("marie budget")
+    assert tab.search_count.text() == "1 sur 2"

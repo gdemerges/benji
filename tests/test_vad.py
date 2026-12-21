@@ -223,3 +223,14 @@ def test_une_demande_de_cloture_sans_parole_ne_produit_rien():
     vad.audio_queue.put(None)
     runner.join(timeout=2)
     assert tx_q.empty()
+
+
+def test_quitter_en_pleine_phrase_rend_ce_qui_a_ete_dit(chunks):
+    """Le sentinelle d'arrêt : plus aucun silence ne viendra clore la phrase."""
+    vad, tx_q, _ = _make_vad([0.9] * 10)
+    for c in chunks[:10]:
+        vad.audio_queue.put(c)
+    vad.audio_queue.put(None)
+    vad.run()
+    item = tx_q.get_nowait()
+    assert item["is_final"] is True and len(item["audio"]) == 10 * 512

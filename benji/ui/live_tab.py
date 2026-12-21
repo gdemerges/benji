@@ -180,7 +180,8 @@ class _ConsentBanner(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.label = QLabel("Benji écoute — rien n'est encore conservé.")
+        self.label = QLabel()
+        self.set_count(0)
         self.button = QPushButton("Enregistrer")
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.clicked.connect(self.accepted)
@@ -194,9 +195,26 @@ class _ConsentBanner(QWidget):
         row.addStretch(1)
         self.apply_theme()
 
+    def set_count(self, count: int) -> None:
+        """Dit ce qui est en jeu : un bandeau immobile cesse vite d'être lu."""
+        if count == 0:
+            text = "Benji écoute — rien n'est encore conservé."
+        elif count == 1:
+            text = "1 phrase transcrite, pas encore conservée."
+        else:
+            text = f"{count} phrases transcrites, pas encore conservées."
+        self.label.setText(text)
+
     def apply_theme(self) -> None:
         t = current_theme()
-        self.label.setStyleSheet(meta_qss(t, size=12))
+        # SF Pro, encre lisible : le monospace pâle est la voix du temps, et ce
+        # bandeau-là doit se lire.
+        ink = t.ink_muted
+        self.label.setStyleSheet(
+            f"font-family: {FONT_UI}; font-size: 13px; "
+            f"color: rgba({ink.red()},{ink.green()},{ink.blue()},{ink.alpha()}); "
+            "background: transparent;"
+        )
         self.button.setStyleSheet(primary_button_qss(t))
 
 
@@ -217,6 +235,9 @@ class _MeetingActions:
         # Prévenu de chaque nom posé, pour que l'overlay suive (cf. LiveTab).
         self._on_named = on_named
         self._on_learn_term = None
+        # Marques posées sans réunion ouverte, donc avant l'accord de
+        # conservation : l'app les verse avec le reste (cf. app_actions.py).
+        self.pending_marks: list[datetime] = []
 
     def set_learn_handler(self, handler) -> None:
         self._on_learn_term = handler
@@ -230,8 +251,10 @@ class _MeetingActions:
         if not items:
             return False
         items[-1].set_marked(True)
+        at = clock.now()
         try:
-            meetings.add_mark()
+            if meetings.add_mark(at) is None:
+                self.pending_marks.append(at)
         except Exception:
             log.exception("Marque non persistée")
         return True
@@ -317,6 +340,8 @@ class LiveTab(QWidget):
         self._speaker_names: dict[str, str] = {}
         # Derniers items encore remplaçables par une correction (seq → item).
         self._correctable: list[ChatItem] = []
+        # Phrases affichées depuis que l'accord de conservation est attendu.
+        self._unsaved = 0
         self._build_ui()
         # Marquer / nommer / glossaire : gestes persistés, regroupés à part
         # (cf. _MeetingActions). Construit après _build_ui() : il capture
@@ -507,6 +532,8 @@ class LiveTab(QWidget):
         if speaker:
             item.speaker_clicked.connect(self.rename_speaker)
         self.content_layout.addWidget(item)
+        self._unsaved += 1
+        self.consent.set_count(self._unsaved)
         self._last_speaker = speaker
         self._last_time = now
 
@@ -527,6 +554,7 @@ class LiveTab(QWidget):
                 search.entry_matches(
                     {"text": text, "speaker": speaker or ""},
                     search.terms(self.search_field.text()),
+                    self._speaker_names,
                 )
             )
         # Le suivi du bas est assuré par `_on_range_changed` dès que la
@@ -572,6 +600,8 @@ class LiveTab(QWidget):
     # --- Conservation ------------------------------------------------------
     def set_consent_pending(self, pending: bool) -> None:
         """Affiche (ou retire) l'invitation à conserver la réunion en cours."""
+        self._unsaved = 0
+        self.consent.set_count(0)
         self.consent.setVisible(pending)
 
     # --- Retour au direct -------------------------------------------------
@@ -622,7 +652,8 @@ class LiveTab(QWidget):
         shown = 0
         for item in items:
             match = search.entry_matches(
-                {"text": item._text, "speaker": item._speaker or ""}, needles
+                {"text": item._text, "speaker": item._speaker or ""}, needles,
+                self._speaker_names,
             )
             item.setVisible(match)
             shown += match
@@ -681,6 +712,11 @@ class LiveTab(QWidget):
         réagit à ce qu'on vient d'entendre.
         """
         return self._actions.mark_moment()
+
+    def take_pending_marks(self) -> list[datetime]:
+        """Rend les marques qui attendaient l'accord, et les oublie."""
+        marks, self._actions.pending_marks = self._actions.pending_marks, []
+        return marks
 
     def set_learn_handler(self, handler) -> None:
         """`handler(terme) -> bool` : persiste le terme et l'arme sur le moteur."""

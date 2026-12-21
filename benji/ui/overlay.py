@@ -480,6 +480,10 @@ class SubtitleOverlay(QWidget):
         """Le nom donné à une étiquette pendant cette réunion, s'il y en a un."""
         return self._speaker_names.get(label)
 
+    def speaker_names(self) -> dict[str, str]:
+        """Tous les noms posés pendant cette réunion (étiquette → nom)."""
+        return dict(self._speaker_names)
+
     def clear_speaker_names(self) -> None:
         """Nouvelle réunion : les étiquettes ne désignent plus les mêmes gens."""
         self._speaker_names.clear()

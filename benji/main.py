@@ -7,7 +7,9 @@ premières étapes — Qt verrouille la politique d'activation dès qu'il s'init
 """
 
 import logging
+import os
 import platform
+import threading
 
 from benji.logging_config import setup_logging
 from benji.monitoring import init_sentry
@@ -35,13 +37,26 @@ def _promote_to_accessory_app():
         log.warning("Could not set accessory policy: %s", e)
 
 
+def _exit_even_if_a_thread_lingers(code: int, delay_s: float = 5.0) -> None:
+    """Garantit la fin du process, une fois `shutdown()` terminé.
+
+    Python attend ses pools de fils à la sortie : une inférence encore en cours
+    laisserait un Benji invisible en mémoire. Tout est déjà enregistré ici.
+    """
+    timer = threading.Timer(delay_s, os._exit, args=(code,))
+    timer.daemon = True
+    timer.start()
+
+
 def main():
     # Avant tout import de PyQt (fait par benji.app) : politique accessory macOS.
     _promote_to_accessory_app()
 
     from benji.app import BenjiApplication
 
-    raise SystemExit(BenjiApplication().run())
+    code = BenjiApplication().run()
+    _exit_even_if_a_thread_lingers(code)
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

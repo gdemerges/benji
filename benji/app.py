@@ -114,6 +114,12 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
         self._shortcuts: list[QShortcut] = []  # garder les refs (sinon GC)
         self.global_hotkeys = None
 
+        # Moments marqués avant l'accord de conservation, en mode sous-titres.
+        self._pending_marks: list = []
+        # Faux sur SIGTERM : plus personne n'est là pour répondre.
+        self._ask_before_losing = True
+        self._in_main_loop = False
+
     # --- orchestration ---
 
     def run(self) -> int:
@@ -153,7 +159,9 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
         self._install_signal_handlers()
 
         log.info("Ctrl+Shift+H: history · Ctrl+Shift+S: live summary")
+        self._in_main_loop = True
         exit_code = self.app.exec()
+        self._in_main_loop = False
 
         self.shutdown()
         return exit_code
@@ -271,6 +279,10 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
     def _create_qapp(self) -> None:
         self.app = QApplication(sys.argv)
         self.app.setApplicationName("Benji")
+        # Par défaut, Qt quitte quand la dernière fenêtre se ferme. En mode
+        # sous-titres, l'overlay ne compte pas comme une fenêtre : refermer
+        # Réunions ou les Préférences éteignait Benji en pleine réunion.
+        self.app.setQuitOnLastWindowClosed(False)
 
     def _run_onboarding(self) -> bool:
         """Assistant de premier lancement. False = l'utilisateur a renoncé.
@@ -457,6 +469,7 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
         self.history_window = HistoryWindow(
             session_start=self.session_start, stats=self.stats,
             summary_provider=summary_provider,
+            before_new_meeting=self._settle_pending,
         )
         self.history_window.hide()
 
@@ -513,6 +526,7 @@ class BenjiApplication(UserActionsMixin, ShortcutsMixin, ShutdownMixin):
             save_meeting=self._save_meeting if self._has_consent_gate else None,
             is_saving=self._is_saving,
             on_new_meeting=self._on_new_meeting,
+            before_new_meeting=self._settle_pending,
         )
 
         # Optional: rolling live summary.

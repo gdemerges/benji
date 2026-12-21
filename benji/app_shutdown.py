@@ -1,10 +1,12 @@
 """Arrêt de l'app : signaux, puis extinction ordonnée des threads et des files.
 
 Mixin de `BenjiApplication` (cf. `benji/app.py`). L'ordre de `shutdown()` est
-le contrat : la réunion est horodatée avant que les threads ne s'arrêtent, la
-source audio est coupée avant ses consommateurs, aucun `put` ne peut bloquer le
-thread Qt, et les statistiques ne sont persistées qu'une fois les threads
-rejoints.
+le contrat : la source audio est coupée avant ses consommateurs, chaque étage
+finit son travail avant que le suivant ne reçoive son sentinelle (la phrase en
+cours traverse donc toute la chaîne), aucun `put` ne peut bloquer le thread Qt,
+et c'est seulement une fois les threads rejoints qu'on demande s'il faut garder
+ce qui attend, qu'on horodate la fin de la réunion et qu'on persiste les
+statistiques.
 """
 
 from __future__ import annotations
@@ -23,11 +25,29 @@ class ShutdownMixin:
         self.app.aboutToQuit.connect(
             lambda: self.overlay.cleanup() if not self.overlay._shutting_down else None
         )
+        # Les fenêtres secondaires n'emportent plus l'app (cf. _create_qapp) :
+        # c'est la fermeture de la fenêtre principale qui quitte, elle seule.
+        if self.main_window is not None:
+            self.main_window.closed.connect(
+                lambda: QTimer.singleShot(0, self._quit_if_running)
+            )
         signal.signal(signal.SIGINT, self._handle_signal)
         signal.signal(signal.SIGTERM, self._handle_signal)
 
+    def _quit_if_running(self) -> None:
+        """Quitte la boucle principale — et elle seule.
+
+        Une fois sortie, `quit()` fermerait la boucle suivante : celle de la
+        question « garder cette réunion ? », à la place de l'utilisateur.
+        """
+        if self._in_main_loop:
+            self.app.quit()
+
     def _handle_signal(self, sig, frame) -> None:
         log.info("Interrupt received, shutting down...")
+        # SIGTERM vient du système, personne n'est là pour répondre. Ctrl+C, si.
+        if sig == signal.SIGTERM:
+            self._ask_before_losing = False
         self.overlay.cleanup()
         QTimer.singleShot(0, self.app.quit)
 
@@ -68,11 +88,6 @@ class ShutdownMixin:
 
     def shutdown(self) -> None:
         log.info("Shutting down...")
-        # Horodate la fin de la réunion en cours (si une transcription a eu lieu)
-        # avant de couper les threads qui pourraient encore en écrire.
-        from benji import meetings
-
-        meetings.end_current_meeting()
         if self.summary_worker is not None:
             self.summary_worker.shutdown()
         if self.bus is not None:
@@ -97,14 +112,25 @@ class ShutdownMixin:
         self.stt_stopping.set()
         if self.remote_stt is not None:
             self.remote_stt.stop()
+        # Le VAD d'abord : il clôt la phrase en cours et la dépose. Posé avant,
+        # le sentinelle du STT la doublait et la dernière phrase était perdue.
+        if self.vad_thread is not None:
+            self.vad_thread.join(timeout=4)
         if not self.remote_mode and self.transcribe_queue is not None:
             self._put_sentinel(self.transcribe_queue)
-        if self.vad_thread is not None:
-            self.vad_thread.join(timeout=2)
         if self.stt_supervisor is not None:
-            self.stt_supervisor.join(timeout=3)
+            # Une finale rattrapée par Whisper peut avoir ses poids à charger.
+            self.stt_supervisor.join(timeout=8)
         if self.remote_thread is not None:
             self.remote_thread.join(timeout=2)
+        # Tout ce qui a été dit est là, le micro est éteint : c'est le moment de
+        # demander, et de ne clore la réunion qu'ensuite. Close avant l'arrêt
+        # des threads, la dernière phrase en ouvrait une nouvelle à elle seule.
+        self._settle_pending(closing=True)
+        self._persist_early_gestures()
+        from benji import meetings
+
+        meetings.end_current_meeting()
         # Après les joins : les compteurs (segments, drops) sont figés, on
         # persiste l'instantané final plutôt qu'un état encore en mouvement.
         if self.stats is not None:
