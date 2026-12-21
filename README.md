@@ -30,6 +30,8 @@ Every cloud-transcription tool ships your meetings to someone else's server. Ben
 - **AGC** — peak-normalize quiet microphones before transcription
 - **History** — every final utterance is saved with a timestamp, tagged with the meeting it belongs to, to `~/Library/Application Support/Benji/history.jsonl` (migrated automatically from the old `~/.cache/benji` location)
 - **Searchable meetings** — accent-insensitive full-text search across every meeting, filtering both the list and the transcript
+- **Nothing lost by accident** — nothing is written without your consent, but Benji asks before an unsaved meeting would disappear (on quit, or when starting a new one)
+- **Editable transcripts** — right-click a sentence in the Meetings window to correct or delete it
 - **Self-naming meetings** — the local model proposes a title from the first sentences; a title you chose is never overwritten
 - **Export** — txt / Markdown / SRT, plus **PDF** for the one copy you actually send to someone
 - **Private by construction** — no telemetry, no account required, no network call in the default configuration
