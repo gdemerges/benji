@@ -131,7 +131,7 @@ class MeetingStore:
             started_at=started,
         )
         with self._lock:
-            raw = self._read()
+            raw = self._read_for_update()
             for entry in raw:
                 if entry.get("ended_at") is None:
                     entry["ended_at"] = started.isoformat()
@@ -156,7 +156,7 @@ class MeetingStore:
         lecture-écriture atomique, seule la mutation change.
         """
         with self._lock:
-            raw = self._read()
+            raw = self._read_for_update()
             for entry in raw:
                 if entry.get("id") == meeting_id:
                     mutate(entry)
@@ -203,21 +203,68 @@ class MeetingStore:
 
     def delete(self, meeting_id: str) -> None:
         with self._lock:
-            raw = [e for e in self._read() if e.get("id") != meeting_id]
+            raw = [e for e in self._read_for_update() if e.get("id") != meeting_id]
             self._write(raw)
+
+    def restore(self, spans: dict[str, tuple[datetime, datetime]]) -> None:
+        """Réinscrit des réunions que l'historique connaît et pas le registre.
+
+        `spans` : identifiant → (première phrase, dernière phrase). Sans ça, un
+        registre perdu rendait invisibles des transcriptions toujours sur le
+        disque. Leur titre et leurs noms, eux, ne se reconstruisent pas : elles
+        reviennent sous leur horodatage.
+        """
+        if not spans:
+            return
+        with self._lock:
+            raw = self._read_for_update()
+            known = {e.get("id") for e in raw}
+            missing = {k: v for k, v in spans.items() if k not in known}
+            if not missing:
+                return
+            for meeting_id, (first, last) in missing.items():
+                raw.append(Meeting(id=meeting_id, title=default_title(first),
+                                   started_at=first, ended_at=last).to_dict())
+            self._write(raw)
+        log.warning("%d réunion(s) réinscrite(s) depuis l'historique", len(missing))
 
     # --- I/O ---
 
-    def _read(self) -> list[dict]:
+    def _load(self) -> list[dict]:
+        """Contenu du registre. Lève `ValueError`/`OSError` s'il est illisible."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
         except FileNotFoundError:
             return []
-        except (OSError, json.JSONDecodeError) as e:
-            log.warning("Registre des réunions illisible (%s) — repart à vide", e)
+        if not isinstance(data, list):
+            raise ValueError("liste attendue")
+        return [d for d in data if isinstance(d, dict)]
+
+    def _read(self) -> list[dict]:
+        try:
+            return self._load()
+        except (OSError, ValueError) as e:
+            log.warning("Registre des réunions illisible (%s)", type(e).__name__)
             return []
-        return [d for d in data if isinstance(d, dict)] if isinstance(data, list) else []
+
+    def _read_for_update(self) -> list[dict]:
+        """Comme `_read`, mais l'appelant va **réécrire** le fichier.
+
+        Repartir d'une liste vide écraserait alors titres, noms et marques de
+        toutes les réunions pour un seul octet abîmé. Le fichier illisible est
+        d'abord mis de côté : ce qu'il contient reste récupérable à la main.
+        """
+        try:
+            return self._load()
+        except (OSError, ValueError) as e:
+            aside = self.path.with_name(
+                f"{self.path.stem}.illisible-{clock.now():%Y%m%d-%H%M%S}.json"
+            )
+            log.error("Registre des réunions illisible (%s), mis de côté : %s",
+                      type(e).__name__, aside.name)
+            os.replace(self.path, aside)
+            return []
 
     def _write(self, raw: list[dict]) -> None:
         tmp = self.path.with_suffix(".json.tmp")

@@ -10,33 +10,33 @@ Deux contraintes ont façonné ce module :
   en 0600 dès l'`os.open` (un write-puis-chmod laisserait une fenêtre où il est
   lisible par tous) et vit dans les données utilisateur, pas dans `~/.cache`.
 - **Chemin chaud** — `add()` est appelé pour *chaque* segment final, depuis le
-  thread STT ou le thread correcteur. Il ne doit donc rien faire de proportionnel
-  à la taille du fichier : la troncature est amortie via un compteur de lignes
-  tenu en mémoire, et non une relecture intégrale à chaque ajout.
+  thread STT ou le thread correcteur. Il ne fait qu'ajouter une ligne, rien de
+  proportionnel à la taille du fichier.
+
+**Rien n'est jamais tronqué.** Un plafond de 20 000 entrées effaçait en silence
+les réunions les plus anciennes ; l'historique est irreconstructible, et le relire
+ne coûte que ~90 ms à 100 000 entrées. Seul un geste de l'utilisateur efface.
 """
 
 import json
 import os
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from benji import clock, meetings
 from benji.paths import user_path
 
-# Au-delà du plafond, on ne tronque qu'une fois ce surplus accumulé : la
-# réécriture du fichier coûte O(n), l'amortir la rend négligeable par segment.
-_TRIM_SLACK = 500
+# Partagé par toutes les instances : le transcripteur ajoute pendant que la
+# fenêtre Réunions efface ou corrige. Avec un verrou par instance, une phrase
+# ajoutée entre la relecture et l'`os.replace` d'un effacement disparaissait.
+_file_lock = threading.Lock()
 
 
 class TranscriptionHistory:
-    def __init__(self, max_entries: int = 20000, path: Path | None = None):
-        self.max_entries = max_entries
+    def __init__(self, path: Path | None = None):
         self.history_file = path or user_path("history.jsonl")
-        self._lock = threading.Lock()
-        # None = jamais compté. Le comptage initial est fait au premier ajout,
-        # une seule fois pour la durée du process.
-        self._line_count: int | None = None
 
     # --- écriture ---
 
@@ -59,38 +59,10 @@ class TranscriptionHistory:
             entry["speaker"] = speaker
         line = json.dumps(entry, ensure_ascii=False) + "\n"
 
-        with self._lock:
+        with _file_lock:
             fd = os.open(self.history_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(line)
-            if self._line_count is None:
-                self._line_count = self._count_lines()
-            else:
-                self._line_count += 1
-            if self._line_count > self.max_entries + _TRIM_SLACK:
-                self._trim()
-
-    def _count_lines(self) -> int:
-        try:
-            with open(self.history_file, encoding="utf-8") as f:
-                return sum(1 for _ in f)
-        except OSError:
-            return 0
-
-    def _trim(self) -> None:
-        """Ne garde que les `max_entries` dernières entrées. Lock déjà tenu."""
-        try:
-            with open(self.history_file, encoding="utf-8") as f:
-                lines = f.readlines()
-        except OSError:
-            return
-        kept = lines[-self.max_entries:]
-        tmp = self.history_file.with_suffix(".jsonl.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.writelines(kept)
-        os.replace(tmp, self.history_file)
-        self._line_count = len(kept)
 
     # --- lecture ---
 
@@ -154,24 +126,80 @@ class TranscriptionHistory:
     def has_legacy_entries(self) -> bool:
         return any(not e.get("meeting") for e in self._iter_entries())
 
-    # --- suppression ---
+    # --- correction et suppression ---
 
-    def clear(self, meeting_id: str | None = None):
-        """Efface tout l'historique, ou seulement celui d'une réunion."""
-        with self._lock:
-            if meeting_id is None:
-                if self.history_file.exists():
-                    self.history_file.unlink()
-                self._line_count = 0
+    def _rewrite(self, transform: Callable[[dict], dict | None],
+                 drop_unreadable: Callable[[str], bool] = lambda line: False) -> None:
+        """Réécrit le fichier entrée par entrée. `None` retire l'entrée.
+
+        Une ligne illisible est **gardée telle quelle** (sauf si
+        `drop_unreadable` la désigne) : corriger une phrase ne doit pas faire le
+        ménage dans ce qu'on ne sait pas lire. Atomique (tmp + `os.replace`).
+        """
+        with _file_lock:
+            try:
+                with open(self.history_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+            except FileNotFoundError:
                 return
-            if meeting_id == meetings.LEGACY_ID:
-                kept = [e for e in self._iter_entries() if e.get("meeting")]
-            else:
-                kept = [e for e in self._iter_entries() if e.get("meeting") != meeting_id]
+            out = []
+            for line in lines:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    entry = None
+                if not isinstance(entry, dict):
+                    if not drop_unreadable(line):
+                        out.append(line)
+                    continue
+                new = transform(entry)
+                if new is entry:
+                    out.append(line)
+                elif new is not None:
+                    out.append(json.dumps(new, ensure_ascii=False) + "\n")
             tmp = self.history_file.with_suffix(".jsonl.tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                for entry in kept:
-                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                f.writelines(out)
             os.replace(tmp, self.history_file)
-            self._line_count = len(kept)
+
+    def _replace_entry(self, target: dict, replacement: dict | None) -> bool:
+        """Remplace (ou retire) **une** entrée, reconnue par son contenu exact."""
+        done = False
+
+        def transform(entry: dict) -> dict | None:
+            nonlocal done
+            if done or entry != target:
+                return entry
+            done = True
+            return replacement
+
+        self._rewrite(transform)
+        return done
+
+    def correct_entry(self, entry: dict, text: str) -> bool:
+        """Corrige le texte d'une phrase. Faux si elle n'existe plus, ou si vide."""
+        text = text.strip()
+        if not text:
+            return False
+        return self._replace_entry(entry, {**entry, "text": text})
+
+    def delete_entry(self, entry: dict) -> bool:
+        """Retire une seule phrase de l'historique. Faux si elle n'existe plus."""
+        return self._replace_entry(entry, None)
+
+    def clear(self, meeting_id: str | None = None):
+        """Efface tout l'historique, ou seulement celui d'une réunion."""
+        if meeting_id is None:
+            with _file_lock:
+                self.history_file.unlink(missing_ok=True)
+            return
+        if meeting_id == meetings.LEGACY_ID:
+            self._rewrite(lambda e: e if e.get("meeting") else None)
+            return
+        self._rewrite(
+            lambda e: None if e.get("meeting") == meeting_id else e,
+            # Une ligne abîmée qui porte l'identifiant de la réunion en contient
+            # le texte : « effacer définitivement » l'emporte aussi.
+            drop_unreadable=lambda line: meeting_id in line,
+        )

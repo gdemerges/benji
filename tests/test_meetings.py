@@ -204,3 +204,33 @@ def test_effacer_une_autre_reunion_garde_la_courante():
     meetings.delete_meeting(old.id)
 
     assert meetings.current_meeting_id() == current.id
+
+
+def test_un_registre_illisible_est_mis_de_cote_jamais_ecrase(store):
+    """Un octet abîmé effaçait titres, noms et marques de toutes les réunions à
+    la première écriture suivante."""
+    store.start("Revue budget")
+    abime = store.path.read_text(encoding="utf-8")[:-5]
+    store.path.write_text(abime, encoding="utf-8")
+
+    assert store.list() == []  # lire ne déplace rien
+    assert store.path.read_text(encoding="utf-8") == abime
+
+    store.start("Suivante")
+
+    assert [m.title for m in store.list()] == ["Suivante"]
+    (aside,) = store.path.parent.glob("*.illisible-*.json")
+    assert aside.read_text(encoding="utf-8") == abime
+
+
+def test_reinscrire_les_reunions_que_seul_l_historique_connait(store):
+    connue = store.start("Connue")
+    span = (datetime(2026, 9, 1, 9, 0), datetime(2026, 9, 1, 9, 45))
+
+    store.restore({"perdue": span, connue.id: span})
+
+    perdue = store.get("perdue")
+    assert (perdue.started_at, perdue.ended_at) == span
+    assert perdue.title == "Réunion du 01/09 à 09:00"
+    assert store.get(connue.id).title == "Connue"
+    assert len(store.list()) == 2

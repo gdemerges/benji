@@ -1,9 +1,7 @@
-"""Historique : découpage par réunion, permissions, et coût amorti de `add`.
+"""Historique : découpage par réunion, permissions, correction, et coût de `add`.
 
 `add()` est sur le chemin chaud (un appel par segment final, depuis le thread
-STT). Le test `test_add_ne_relit_pas_le_fichier_a_chaque_ajout` verrouille
-précisément la régression que ce module a connue : une troncature qui relisait
-tout le fichier à chaque ajout.
+STT) : il ajoute une ligne et ne relit rien.
 """
 
 import json
@@ -35,31 +33,20 @@ def test_fichier_cree_en_0600(history):
     assert mode == 0o600
 
 
-def test_add_ne_relit_pas_le_fichier_a_chaque_ajout(history, monkeypatch):
-    """Le compteur de lignes est tenu en mémoire : un seul comptage initial."""
-    calls = []
-    original = history._count_lines
-    monkeypatch.setattr(history, "_count_lines", lambda: (calls.append(1), original())[1])
-
+def test_add_ne_relit_jamais_le_fichier(history, monkeypatch):
+    monkeypatch.setattr(history, "_iter_entries", lambda: pytest.fail("relecture"))
+    monkeypatch.setattr(history, "_rewrite", lambda *a, **k: pytest.fail("réécriture"))
     for i in range(50):
         history.add(f"segment {i}")
+    assert len(history.history_file.read_text(encoding="utf-8").splitlines()) == 50
 
-    assert len(calls) == 1
 
-
-def test_troncature_amortie_puis_effective(tmp_path):
-    history = TranscriptionHistory(max_entries=10, path=tmp_path / "h.jsonl")
-    for i in range(12):
-        history.add(f"s{i}")
-    # Sous le plafond + la marge : rien n'est encore tronqué.
-    assert len(history.get_recent(100)) == 12
-
-    for i in range(12, 600):
-        history.add(f"s{i}")
-    entries = history.get_recent(1000)
-    assert len(entries) <= 10 + 500
-    # La troncature garde bien la fin, pas le début.
-    assert entries[0]["text"] == "s599"
+def test_rien_n_est_tronque(history):
+    """Un plafond de 20 000 entrées effaçait en silence les réunions anciennes."""
+    line = json.dumps({"timestamp": "2026-01-01T10:00:00", "text": "x", "meeting": "vieille"})
+    history.history_file.write_text((line + "\n") * 21000, encoding="utf-8")
+    history.add("nouvelle")
+    assert len(history.get_for_meeting("vieille")) == 21000
 
 
 def test_get_for_meeting_filtre(history):
@@ -136,3 +123,73 @@ def test_une_entree_versee_garde_son_heure_et_ouvre_la_reunion_a_cette_heure(his
     entry = history.get_recent()[0]
     assert entry["timestamp"] == said_at.isoformat()
     assert meetings.current_meeting().started_at == said_at
+
+
+# --- corriger et supprimer une phrase ---
+
+
+def test_corriger_une_phrase_ne_touche_qu_elle(history):
+    for text in ("On utilise data dogue.", "On utilise data dogue.", "Fin."):
+        history.add(text, speaker="A")
+    premiere, *_ = history.get_for_meeting(meetings.current_meeting_id())
+
+    assert history.correct_entry(premiere, " On utilise Datadog. ")
+
+    entries = history.get_for_meeting(meetings.current_meeting_id())
+    assert [e["text"] for e in entries] == [
+        "On utilise Datadog.", "On utilise data dogue.", "Fin."]
+    assert entries[0]["timestamp"] == premiere["timestamp"]
+    assert entries[0]["speaker"] == "A"
+
+
+def test_corriger_refuse_le_vide_et_ce_qui_n_existe_plus(history):
+    history.add("Une phrase.")
+    entry = history.get_recent()[0]
+    assert not history.correct_entry(entry, "   ")
+    assert history.delete_entry(entry)
+    assert not history.correct_entry(entry, "Trop tard.")
+    assert not history.delete_entry(entry)
+    assert history.get_recent() == []
+
+
+@pytest.mark.posix_perms
+def test_une_correction_garde_les_permissions(history):
+    history.add("secret")
+    history.correct_entry(history.get_recent()[0], "secret corrigé")
+    assert stat.S_IMODE(os.stat(history.history_file).st_mode) == 0o600
+
+
+def test_une_ligne_illisible_survit_sauf_si_sa_reunion_est_effacee(history):
+    history.add("a")
+    first = meetings.current_meeting_id()
+    second = meetings.start_meeting().id
+    history.add("b")
+    with open(history.history_file, "a", encoding="utf-8") as f:
+        f.write(f'{{"text": "coupée", "meeting": "{first}"\n')
+
+    history.correct_entry(history.get_for_meeting(second)[0], "b corrigé")
+    history.clear(second)
+    assert "coupée" in history.history_file.read_text(encoding="utf-8")
+
+    history.clear(first)
+    assert history.history_file.read_text(encoding="utf-8") == ""
+
+
+def test_ecrire_pendant_un_effacement_ne_perd_rien(tmp_path):
+    """Le transcripteur et la fenêtre Réunions ont chacun leur instance : le
+    verrou doit être celui du fichier, pas celui de l'objet."""
+    import threading
+
+    path = tmp_path / "h.jsonl"
+    writer, eraser = TranscriptionHistory(path), TranscriptionHistory(path)
+
+    def write():
+        for i in range(300):
+            writer.add(f"s{i}", meeting_id="garder")
+
+    t = threading.Thread(target=write)
+    t.start()
+    while t.is_alive():
+        eraser.clear("autre")
+    t.join()
+    assert len(writer.get_for_meeting("garder")) == 300
