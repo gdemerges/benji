@@ -34,28 +34,34 @@ def terms(query: str) -> list[str]:
     return [t for t in normalize(query).split() if t]
 
 
-def entry_matches(entry: dict, needles: list[str]) -> bool:
+def entry_matches(entry: dict, needles: list[str],
+                  names: dict[str, str] | None = None) -> bool:
     """Vrai si l'entrée contient **tous** les termes.
 
     Le nom du locuteur compte comme du texte cherchable : « marie budget »
     trouve ce que Marie a dit du budget, ce qui est une des façons les plus
-    naturelles de fouiller une réunion.
+    naturelles de fouiller une réunion. L'entrée ne porte que l'étiquette du
+    moteur (« A ») ; `names` donne le prénom, propre à chaque réunion.
     """
     if not needles:
         return True
-    haystack = normalize(f"{entry.get('text', '')} {entry.get('speaker', '')}")
+    speaker = entry.get("speaker") or ""
+    name = (names or {}).get(speaker, "")
+    haystack = normalize(f"{entry.get('text', '')} {speaker} {name}")
     return all(n in haystack for n in needles)
 
 
-def filter_entries(entries: list[dict], query: str) -> list[dict]:
+def filter_entries(entries: list[dict], query: str,
+                   names: dict[str, str] | None = None) -> list[dict]:
     """Entrées correspondant à la requête, dans l'ordre d'origine."""
     needles = terms(query)
     if not needles:
         return list(entries)
-    return [e for e in entries if entry_matches(e, needles)]
+    return [e for e in entries if entry_matches(e, needles, names)]
 
 
-def meeting_matches(title: str, entries: list[dict], query: str) -> bool:
+def meeting_matches(title: str, entries: list[dict], query: str,
+                    names: dict[str, str] | None = None) -> bool:
     """Vrai si une réunion doit rester dans la liste pour cette requête.
 
     Le **titre** est cherché d'un bloc et le contenu entrée par entrée : taper
@@ -68,4 +74,4 @@ def meeting_matches(title: str, entries: list[dict], query: str) -> bool:
     haystack = normalize(title or "")
     if all(n in haystack for n in needles):
         return True
-    return any(entry_matches(e, needles) for e in entries)
+    return any(entry_matches(e, needles, names) for e in entries)

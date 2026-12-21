@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
@@ -57,6 +58,7 @@ from benji.ui.style import (
     secondary_button_qss,
     speaker_color,
 )
+from benji.ui.widgets.markdown_view import MarkdownView
 from benji.ui.widgets.sheet import Sheet
 from benji.ui.widgets.transcript_view import TranscriptView
 
@@ -145,13 +147,16 @@ class HistoryWindow(QWidget):
     current_meeting_changed = Signal()
 
     def __init__(self, session_start: datetime = None, stats: SessionStats | None = None,
-                 summary_provider=None):
+                 summary_provider=None, before_new_meeting=None):
+        """before_new_meeting: callable() — appelé avant d'ouvrir une nouvelle
+        réunion, tant que ce qui attend l'accord peut encore être gardé."""
         super().__init__()
         self.history = TranscriptionHistory()
         self.session_start = session_start or clock.now()
         self.stats = stats
         # Provider de résumé de l'app (cf. llm/providers.py). None = modèle local.
         self._summary_provider = summary_provider
+        self._before_new_meeting = before_new_meeting
         self._entries: list[dict] = []
         # Les entrées de la réunion avant filtrage par la recherche : le
         # compteur « 3 résultats sur 128 » a besoin des deux.
@@ -213,7 +218,12 @@ class HistoryWindow(QWidget):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Rechercher…")
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self._on_search_changed)
+        # Chaque frappe relit l'historique : on attend que la main s'arrête.
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(120)
+        self._search_timer.timeout.connect(self.reload_meetings)
+        self.search.textChanged.connect(lambda _text: self._search_timer.start())
 
         self.meeting_list = QListWidget()
         self.meeting_list.setFrameShape(QListWidget.Shape.NoFrame)
@@ -269,6 +279,9 @@ class HistoryWindow(QWidget):
         self.head_rule.setFixedHeight(1)
 
         self.transcript = TranscriptView("Aucune transcription dans cette réunion.")
+        self.transcript.speaker_clicked.connect(self._rename_one_speaker)
+        self.transcript.correct_requested.connect(self._correct_entry)
+        self.transcript.delete_requested.connect(self._delete_entry)
 
         # Barre d'actions : une principale, des secondaires, une destructive
         # tenue à l'écart des autres.
@@ -367,30 +380,33 @@ class HistoryWindow(QWidget):
         # Une seule lecture du fichier pour toute la liste : compter les échanges
         # réunion par réunion le relisait autant de fois qu'il y a de réunions.
         grouped = self.history.group_by_meeting()
+        self._restore_unlisted(grouped)
         self._loading_meetings = True
         try:
             self.meeting_list.clear()
             for meeting in meetings.store().list():
                 entries = grouped.get(meeting.id, [])
-                if not search.meeting_matches(meeting.title, entries, query):
+                if not search.meeting_matches(meeting.title, entries, query,
+                                              meeting.speakers):
                     continue
-                self._add_row(
-                    meeting.title, self._subtitle(meeting, len(entries)), meeting.id
-                )
+                self._add_row(meeting.title, self._subtitle(meeting, entries), meeting.id)
             legacy = grouped.get(meetings.LEGACY_ID, [])
             if legacy and search.meeting_matches(meetings.LEGACY_TITLE, legacy, query):
                 self._add_row(
                     meetings.LEGACY_TITLE, f"{len(legacy)} échanges", meetings.LEGACY_ID
                 )
+            target = previous or meetings.current_meeting_id()
+            row = self._row_for(target) if target else -1
+            if row < 0:
+                row = 0 if self.meeting_list.count() else -1
+            # Sous le drapeau : sinon la sélection chargeait le compte rendu une
+            # première fois, juste avant qu'on ne le charge ici.
+            self.meeting_list.setCurrentRow(row)
         finally:
             self._loading_meetings = False
 
-        target = previous or meetings.current_meeting_id()
-        row = self._row_for(target) if target else -1
-        if row < 0:
-            row = 0 if self.meeting_list.count() else -1
-        self.meeting_list.setCurrentRow(row)
         self._meeting_id = self._id_at(row)
+        self._speaker_names = self._load_speaker_names()
         self._refresh_meeting_controls()
         self.load_history()
 
@@ -399,14 +415,41 @@ class HistoryWindow(QWidget):
         item.setData(_MEETING_ID_ROLE, meeting_id)
         self.meeting_list.addItem(item)
 
+    def _restore_unlisted(self, grouped: dict[str, list[dict]]) -> None:
+        """Réinscrit les réunions présentes dans l'historique, pas au registre."""
+        listed = {m.id for m in meetings.store().list()}
+        spans = {}
+        for meeting_id, entries in grouped.items():
+            if meeting_id == meetings.LEGACY_ID or meeting_id in listed:
+                continue
+            span = _span(entries)
+            if span is not None:
+                spans[meeting_id] = span
+        try:
+            meetings.store().restore(spans)
+        except OSError:
+            log.exception("Réunions non réinscrites au registre")
+
     @staticmethod
-    def _subtitle(meeting, count: int) -> str:
+    def _subtitle(meeting, entries: list[dict]) -> str:
+        """« 21/08, 12 min, 40 échanges ».
+
+        La durée va de la première à la dernière phrase. `ended_at` n'est pas
+        fiable pour ça : une réunion laissée ouverte par un arrêt brutal est
+        close au lancement suivant, et s'affichait comme ayant duré sept jours.
+        Pour la même raison, « en cours » veut dire en cours dans **ce**
+        Benji-ci, pas « jamais close ».
+        """
+        count = len(entries)
         day = meeting.started_at.strftime("%d/%m")
         echanges = f"{count} échange{'s' if count > 1 else ''}"
-        if meeting.ended_at:
-            minutes = max(1, int((meeting.ended_at - meeting.started_at).total_seconds() // 60))
-            return f"{day}, {minutes} min, {echanges}"
-        return f"{day}, en cours, {echanges}"
+        if meeting.id == meetings.current_meeting_id():
+            return f"{day}, en cours, {echanges}"
+        span = _span(entries)
+        if span is None:
+            return f"{day}, {echanges}"
+        minutes = max(1, int((span[1] - span[0]).total_seconds() // 60))
+        return f"{day}, {minutes} min, {echanges}"
 
     def _row_for(self, meeting_id: str) -> int:
         for row in range(self.meeting_list.count()):
@@ -493,6 +536,8 @@ class HistoryWindow(QWidget):
         C'est le geste « on passe au sujet suivant » sans redémarrer l'app : ce
         qui sera dit ensuite est rattaché à la nouvelle réunion.
         """
+        if self._before_new_meeting is not None:
+            self._before_new_meeting()
         meeting = meetings.start_meeting()
         self._meeting_id = meeting.id
         self._speaker_names = {}
@@ -525,21 +570,15 @@ class HistoryWindow(QWidget):
         # transcript. Les actions (copier, exporter, résumer) portent donc sur ce
         # qui est **à l'écran** — ce que le compteur de résultats annonce.
         self._all_entries = all_entries
-        self._entries = search.filter_entries(all_entries, self.search.text())
+        self._entries = search.filter_entries(
+            all_entries, self.search.text(), self._speaker_names
+        )
         self.title_label.setText(self._current_title() or "Aucune réunion")
         self.meta_label.setText(self._meta_text())
         self.present_label.setText(self._present_html())
         self.present_label.setVisible(bool(self.present_label.text()))
         self.transcript.set_entries(self._entries, self._speaker_names, self._marks())
         self._refresh_export_enabled()
-
-    def _on_search_changed(self, _text: str) -> None:
-        """Refiltre la liste et le compte rendu à chaque frappe.
-
-        Bon marché parce que tout tient déjà en mémoire : une lecture du fichier
-        par rafraîchissement, pas une par réunion.
-        """
-        self.reload_meetings()
 
     def _meta_text(self) -> str:
         if self.search.text().strip() and self._all_entries:
@@ -671,6 +710,55 @@ class HistoryWindow(QWidget):
                 log.exception("Nom de locuteur non persisté")
             self.speaker_named.emit(self._meeting_id, label, name)  # ré-affiche avec les nouveaux noms
 
+    def _correct_entry(self, entry: dict) -> None:
+        """Corrige une phrase mal entendue, avant que le compte rendu ne parte."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Corriger la phrase")
+        dialog.resize(460, 180)
+        layout = QVBoxLayout(dialog)
+        # Plusieurs lignes : une phrase transcrite tient rarement dans un champ.
+        edit = QPlainTextEdit(entry.get("text", ""))
+        edit.setTabChangesFocus(True)
+        edit.selectAll()
+        layout.addWidget(edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        edit.textChanged.connect(lambda: ok.setEnabled(bool(edit.toPlainText().strip())))
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        # Une entrée est une ligne de compte rendu : pas de saut de ligne dedans.
+        text = " ".join(edit.toPlainText().split())
+        if text != entry.get("text"):
+            self._apply_entry_change(lambda: self.history.correct_entry(entry, text))
+
+    def _delete_entry(self, entry: dict) -> None:
+        confirm = QMessageBox.question(
+            self, "Benji",
+            f"Supprimer définitivement cette phrase ?\n\n« {entry.get('text', '')} »",
+            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            self._apply_entry_change(lambda: self.history.delete_entry(entry))
+
+    def _apply_entry_change(self, change) -> None:
+        """Écrit, puis réaffiche au même endroit de la page."""
+        position = self.transcript.scroll_position()
+        try:
+            done = change()
+        except OSError as e:
+            QMessageBox.warning(self, "Benji", f"Modification impossible : {e}")
+            return
+        if not done:
+            QMessageBox.warning(self, "Benji", "Cette phrase n'est plus dans l'historique.")
+        self.reload_meetings()
+        self.transcript.restore_scroll(position)
+
     def clear_history(self):
         """Efface la réunion affichée — jamais tout l'historique d'un clic."""
         if self._meeting_id is None:
@@ -738,9 +826,44 @@ class HistoryWindow(QWidget):
     def _on_summary_ready(self, summary: str, path: str):
         self.summarize_btn.setText("Résumer")
         self._refresh_export_enabled()
-        QMessageBox.information(
-            self, "Résumé de la réunion", f"{summary}\n\nEnregistré : {path}"
+        self._show_summary(summary, path)
+
+    def _show_summary(self, summary: str, path: str) -> None:
+        """Le résumé composé comme dans l'onglet Résumés.
+
+        Une boîte de message l'affichait en source, `**Décisions**` compris.
+        """
+        t = current_theme()
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle("Résumé de la réunion")
+        dialog.resize(560, 520)
+        dialog.setObjectName("SummaryDialog")
+        dialog.setStyleSheet(f"#SummaryDialog {{ background-color: {_rgba(t.sheet)}; }}")
+        view = MarkdownView()
+        view.apply_theme(t)
+        view.set_markdown(summary)
+        saved = QLabel(f"Enregistré dans l'onglet Résumés ({Path(path).name})")
+        saved.setStyleSheet(
+            f"font-family: {FONT_UI}; font-size: 12px; "
+            f"color: {_rgba(t.ink_muted)}; background: transparent;"
         )
+        copy = QPushButton("Copier")
+        copy.setStyleSheet(secondary_button_qss(t))
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(summary))
+        close = QPushButton("Fermer")
+        close.setStyleSheet(primary_button_qss(t))
+        close.clicked.connect(dialog.accept)
+        foot = QHBoxLayout()
+        foot.addWidget(saved, 1)
+        foot.addWidget(copy)
+        foot.addWidget(close)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.addWidget(view, 1)
+        layout.addLayout(foot)
+        self.summary_dialog = dialog
+        dialog.open()
 
     def _on_summary_error(self, message: str):
         self.summarize_btn.setText("Résumer")
@@ -749,6 +872,17 @@ class HistoryWindow(QWidget):
 
     def _refresh_stats(self):
         self.stats_label.setText("" if self.stats is None else self.stats.format_footer())
+
+
+def _span(entries: list[dict]) -> tuple[datetime, datetime] | None:
+    """Première et dernière phrase, ou None si aucune n'est datée."""
+    stamps = []
+    for entry in entries:
+        try:
+            stamps.append(clock.parse(entry["timestamp"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return (min(stamps), max(stamps)) if stamps else None
 
 
 def _rgba(color) -> str:

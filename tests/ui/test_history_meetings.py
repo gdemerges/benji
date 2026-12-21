@@ -20,6 +20,12 @@ def _shown(window) -> str:
     return window.transcript.plain_text()
 
 
+def _search(window, qtbot, query: str) -> None:
+    """La recherche attend que la main s'arrête (cf. `_search_timer`)."""
+    window.search.setText(query)
+    qtbot.waitUntil(lambda: not window._search_timer.isActive())
+
+
 def test_sans_reunion_l_ecran_est_vide(window):
     assert window.meeting_list.count() == 0
     assert _shown(window) == ""
@@ -130,57 +136,57 @@ def test_le_nom_de_fichier_d_export_suit_le_titre(window):
 # --- recherche ---
 
 
-def test_la_recherche_filtre_la_liste_des_reunions(window):
+def test_la_recherche_filtre_la_liste_des_reunions(window, qtbot):
     window.history.add("On parle du budget.")
     meetings.start_meeting("Autre sujet")
     window.history.add("On parle de la livraison.")
     window.reload_meetings()
     assert window.meeting_list.count() == 2
 
-    window.search.setText("budget")
+    _search(window, qtbot, "budget")
 
     assert window.meeting_list.count() == 1
 
 
-def test_la_recherche_filtre_aussi_le_compte_rendu(window):
+def test_la_recherche_filtre_aussi_le_compte_rendu(window, qtbot):
     window.history.add("On parle du budget.")
     window.history.add("Et de la livraison.")
     window.reload_meetings()
 
-    window.search.setText("budget")
+    _search(window, qtbot, "budget")
 
     assert "budget" in _shown(window)
     assert "livraison" not in _shown(window)
 
 
-def test_la_recherche_annonce_le_nombre_de_resultats(window):
+def test_la_recherche_annonce_le_nombre_de_resultats(window, qtbot):
     window.history.add("Le budget est validé.")
     window.history.add("Rien à voir.")
     window.reload_meetings()
 
-    window.search.setText("budget")
+    _search(window, qtbot, "budget")
 
     assert window.meta_label.text() == "1 résultat sur 2"
 
 
-def test_effacer_la_recherche_rend_tout(window):
+def test_effacer_la_recherche_rend_tout(window, qtbot):
     window.history.add("On parle du budget.")
     window.history.add("Et de la livraison.")
     window.reload_meetings()
-    window.search.setText("budget")
+    _search(window, qtbot, "budget")
 
-    window.search.setText("")
+    _search(window, qtbot, "")
 
     assert "livraison" in _shown(window)
     assert window.meeting_list.count() == 1
 
 
-def test_une_reunion_est_trouvee_par_son_titre(window):
+def test_une_reunion_est_trouvee_par_son_titre(window, qtbot):
     window.history.add("Contenu quelconque.")
     meetings.store().rename(meetings.current_meeting_id(), "Point produit")
     window.reload_meetings()
 
-    window.search.setText("produit")
+    _search(window, qtbot, "produit")
 
     assert window.meeting_list.count() == 1
 
@@ -283,3 +289,121 @@ def test_resumer_en_echec_rend_la_main(qtbot, monkeypatch):
 
     assert errors and "401" in errors[0]
     assert w.summarize_btn.text() == "Résumer"
+
+
+def test_la_recherche_trouve_un_locuteur_par_son_prenom(window, qtbot):
+    window.history.add("Le budget est validé.", speaker="A")
+    window.history.add("Le budget est court.", speaker="B")
+    meetings.name_speaker("A", "Marie")
+    window.reload_meetings()
+
+    _search(window, qtbot, "marie budget")
+
+    assert window.meeting_list.count() == 1
+    assert _shown(window) == "Le budget est validé."
+
+
+# --- corriger / supprimer une phrase ---
+
+
+def _menu(window, needle: str):
+    """Le menu de la phrase, déclenché depuis le texte affiché."""
+    item = next(i for i in window.transcript._items if needle in i._text)
+    window.show()
+    pos = item.text_label.mapTo(window.transcript, item.text_label.rect().center())
+    return window.transcript.build_context_menu(pos)
+
+
+def test_corriger_une_phrase_depuis_le_compte_rendu(window, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit
+
+    window.history.add("Bonjour.")
+    window.history.add("On utilise data dogue.")
+    window.reload_meetings()
+
+    def fake_exec(dialog):
+        edit = dialog.findChild(QPlainTextEdit)
+        assert edit.toPlainText() == "On utilise data dogue."
+        edit.setPlainText("On utilise\nDatadog.")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    menu = _menu(window, "data dogue")
+    next(a for a in menu.actions() if a.text().startswith("Corriger")).trigger()
+
+    assert _shown(window) == "Bonjour.\nOn utilise Datadog."
+    assert window.history.get_recent()[0]["text"] == "On utilise Datadog."
+
+
+def test_supprimer_une_phrase_demande_confirmation(window, monkeypatch):
+    window.history.add("À garder.")
+    window.history.add("À supprimer.")
+    window.reload_meetings()
+
+    for answer, expected in (
+        (QMessageBox.StandardButton.Cancel, "À garder.\nÀ supprimer."),
+        (QMessageBox.StandardButton.Yes, "À garder."),
+    ):
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, _r=answer, **k: _r)
+        menu = _menu(window, "À supprimer")
+        next(a for a in menu.actions() if a.text().startswith("Supprimer")).trigger()
+        assert _shown(window) == expected
+
+
+# --- liste des réunions ---
+
+
+def test_la_duree_vient_des_phrases_pas_de_la_cloture(window):
+    """Laissée ouverte par un arrêt brutal, une réunion est close au lancement
+    suivant : elle s'affichait comme ayant duré une semaine."""
+    from datetime import datetime
+
+    debut = datetime(2026, 8, 21, 14, 0)
+    store = meetings.store()
+    m = store.start("Ancienne", now=debut)
+    window.history.add("Début.", meeting_id=m.id, timestamp=debut)
+    window.history.add("Fin.", meeting_id=m.id, timestamp=debut.replace(minute=12))
+
+    window.reload_meetings()  # jamais close, mais pas « en cours » pour autant
+    assert "12 min, 2 échanges" in window.meeting_list.item(0).text()
+
+    store.end(m.id, now=datetime(2026, 8, 28, 18, 3))
+    window.reload_meetings()
+    assert "12 min, 2 échanges" in window.meeting_list.item(0).text()
+
+
+def test_une_reunion_absente_du_registre_reste_visible(window):
+    window.history.add("Toujours sur le disque.")
+    meeting_id = meetings.current_meeting_id()
+    meetings.store().path.unlink()
+    window.reload_meetings()
+    assert window._row_for(meeting_id) == 0
+    assert "Toujours sur le disque." in _shown(window)
+
+
+def test_rafraichir_ne_compose_le_compte_rendu_qu_une_fois(window, monkeypatch):
+    window.history.add("Bonjour.")
+    calls = []
+    original = window.transcript.set_entries
+    monkeypatch.setattr(window.transcript, "set_entries",
+                        lambda *a: (calls.append(1), original(*a)))
+    window.reload_meetings()
+    assert len(calls) == 1
+
+
+def test_le_resume_est_compose_pas_montre_en_source(window):
+    window._on_summary_ready("## Décisions\n\n- **Marie** valide", "/tmp/summary_x.md")
+    from benji.ui.widgets.markdown_view import MarkdownView
+
+    text = window.summary_dialog.findChild(MarkdownView).toPlainText()
+    assert "Marie valide" in text and "**" not in text
+    window.summary_dialog.close()
+
+
+def test_nouvelle_reunion_laisse_d_abord_regler_l_attente(qtbot):
+    seen = []
+    w = HistoryWindow(before_new_meeting=lambda: seen.append(meetings.current_meeting_id()))
+    qtbot.addWidget(w)
+    w._new_meeting()
+    assert seen == [None]  # appelé avant que la suivante ne soit ouverte
+    assert meetings.current_meeting_id() is not None

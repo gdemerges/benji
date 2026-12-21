@@ -16,10 +16,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QMenu,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
@@ -42,11 +44,20 @@ def _parse_ts(entry: dict) -> datetime | None:
 
 
 class TranscriptView(QWidget):
-    """Colonne scrollable de prises de parole, ou un mot quand il n'y a rien."""
+    """Colonne scrollable de prises de parole, ou un mot quand il n'y a rien.
+
+    Clic droit sur une phrase : la corriger ou la supprimer. La vue ne touche à
+    rien elle-même, elle rend l'entrée visée à la fenêtre qui la porte.
+    """
+
+    correct_requested = Signal(object)
+    delete_requested = Signal(object)
+    speaker_clicked = Signal(str)
 
     def __init__(self, empty_text: str = "Rien n'a encore été dit.", parent=None):
         super().__init__(parent)
         self._items: list[ChatItem] = []
+        self._rows: list[dict] = []  # l'entrée de chaque item, même ordre
 
         self.empty = QLabel(empty_text)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -86,6 +97,9 @@ class TranscriptView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(self.empty, 1)
         root.addWidget(self.scroll, 1)
+
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._open_context_menu)
 
         self.apply_theme()
         self.set_entries([])
@@ -134,9 +148,53 @@ class TranscriptView(QWidget):
             if len(self._items) in marked:
                 item.set_marked(True)
             self.content_layout.insertWidget(self.content_layout.count() - 1, item)
+            if raw_speaker:
+                item.speaker_clicked.connect(self.speaker_clicked)
+            # Le libellé, sélectionnable, a son propre menu (en anglais) qui
+            # masquait celui-ci : on laisse passer l'événement.
+            item.text_label.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
             self._items.append(item)
+            self._rows.append(entry)
             last_speaker = raw_speaker
             last_time = ts
+
+    def entry_at(self, pos) -> dict | None:
+        """L'entrée d'historique sous un point de la vue."""
+        widget = self.childAt(pos)
+        while widget is not None and widget is not self:
+            if isinstance(widget, ChatItem):
+                return self._rows[self._items.index(widget)]
+            widget = widget.parentWidget()
+        return None
+
+    def build_context_menu(self, pos) -> QMenu | None:
+        entry = self.entry_at(pos)
+        if entry is None:
+            return None
+        menu = QMenu(self)
+        selection = next(
+            (i.text_label.selectedText() for i in self._items if i.text_label.hasSelectedText()),
+            "",
+        )
+        if selection:
+            menu.addAction("Copier la sélection",
+                           lambda: QGuiApplication.clipboard().setText(selection))
+            menu.addSeparator()
+        menu.addAction("Corriger cette phrase…", lambda: self.correct_requested.emit(entry))
+        menu.addAction("Supprimer cette phrase…", lambda: self.delete_requested.emit(entry))
+        return menu
+
+    def _open_context_menu(self, pos) -> None:
+        menu = self.build_context_menu(pos)
+        if menu is not None:
+            menu.exec(self.mapToGlobal(pos))
+
+    def scroll_position(self) -> int:
+        return self.scroll.verticalScrollBar().value()
+
+    def restore_scroll(self, value: int) -> None:
+        """Après une recomposition : la hauteur n'est connue qu'au layout suivant."""
+        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(value))
 
     def plain_text(self) -> str:
         """Le texte affiché, à plat — pratique pour les tests et l'accessibilité."""
@@ -147,6 +205,7 @@ class TranscriptView(QWidget):
             item.setParent(None)
             item.deleteLater()
         self._items = []
+        self._rows = []
 
     def apply_theme(self) -> None:
         t = current_theme()

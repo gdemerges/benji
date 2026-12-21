@@ -72,3 +72,12 @@ def test_toutes_les_reunions_sans_requete():
 
 def test_entree_sans_texte_ne_leve_pas():
     assert search.filter_entries([{}], "budget") == []
+
+
+def test_le_prenom_donne_est_cherchable():
+    """L'entrée ne porte que « A » : le prénom vient du registre de la réunion."""
+    said = [_e("Le budget est validé.", "A"), _e("Le budget est court.", "B")]
+    names = {"A": "Marie"}
+    assert search.filter_entries(said, "marie budget", names) == said[:1]
+    assert search.meeting_matches("", said, "marie", names)
+    assert not search.meeting_matches("", said, "marie")
