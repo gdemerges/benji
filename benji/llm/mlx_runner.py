@@ -41,6 +41,8 @@ import logging
 import threading
 from queue import Queue
 
+from benji.mlx_memory import limit_cache
+
 log = logging.getLogger(__name__)
 
 _STOP = object()
@@ -117,6 +119,7 @@ def _loop() -> None:
         if not claimed:
             # Au premier travail seulement : importer mlx_lm coûte plusieurs
             # secondes, et un fil créé pour rien ne doit rien payer.
+            limit_cache()
             _claim_generation_stream()
             claimed = True
         try:

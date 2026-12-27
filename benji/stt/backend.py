@@ -39,6 +39,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
+from benji.mlx_memory import limit_cache
 from benji.stt.language import drifts_from
 
 log = logging.getLogger(__name__)
@@ -137,6 +138,7 @@ class ParakeetBackend:
 
         from parakeet_mlx import from_pretrained
 
+        limit_cache()  # avant le premier tampon alloué
         self.model_id = model_id
         log.info("Chargement de Parakeet '%s'...", model_id)
         self.model = from_pretrained(model_id)
