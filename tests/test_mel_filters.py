@@ -7,6 +7,7 @@ la qualité de transcription — sans que rien d'autre ne le signale.
 """
 
 import builtins
+import importlib.util
 import json
 import sys
 import types
@@ -110,3 +111,13 @@ def test_parakeet_can_build_its_filterbank_without_librosa(monkeypatch):
         dither=0.0,
     )
     assert args._filterbanks.shape == (128, 257)
+
+
+def test_le_stub_supporte_une_sonde_find_spec(monkeypatch):
+    """`transformers` sonde librosa ainsi à l'import : sans `__spec__`, la sonde
+    lève, et titre, résumé et correction échouaient dès Parakeet chargé."""
+    stub, filters = mel_filters._make_stub()
+    monkeypatch.setitem(sys.modules, "librosa", stub)
+    monkeypatch.setitem(sys.modules, "librosa.filters", filters)
+    assert importlib.util.find_spec("librosa") is not None
+    assert importlib.util.find_spec("librosa.filters") is not None

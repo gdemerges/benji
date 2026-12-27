@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sys
 import types
+from importlib.machinery import ModuleSpec
 
 import numpy as np
 
@@ -139,4 +140,8 @@ def _make_stub():
     # Marqueur pour le diagnostic : un `librosa.__benji_stub__` vrai dans un
     # rapport de bug explique pourquoi la pile d'appel n'a pas l'air normale.
     stub.__benji_stub__ = True
+    # `transformers` (tiré par mlx_lm) sonde librosa par `find_spec`, qui lève
+    # ValueError sur un module chargé sans `__spec__` : tout Qwen tombait avec.
+    for module in (stub, filters):
+        module.__spec__ = ModuleSpec(module.__name__, loader=None)
     return stub, filters
