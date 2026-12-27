@@ -57,12 +57,13 @@ class VADConfig:
     partial_interval_ms: int = 400  # Re-transcribe partial audio every N ms (0 = disabled)
     # Espacement progressif des passes partielles à mesure que le tampon grandit :
     # intervalle effectif = partial_interval_ms + growth_factor * durée_tampon_ms.
-    # Hérité de Whisper, dont une passe sur 8 s coûtait ~800 ms : sans ce frein, le
-    # coût total devenait intenable. Parakeet décode le même tampon en ~150 ms, soit
-    # ~38 % d'occupation à cadence fixe — le frein ne protège plus rien et rendait le
-    # direct poussif (jusqu'à 4,4 s entre deux rafraîchissements en fin d'énoncé).
-    # Remis à 0 = cadence fixe. Le mécanisme reste là si un moteur plus lourd revient.
-    partial_growth_factor: float = 0.0
+    # Chaque passe re-décode le tampon entier, et ces passes font ~90 % du calcul de
+    # l'app. Mesuré sur M4 Pro (corpus `say`) : 0 → GPU occupé 24 % du temps, 0.05 →
+    # 16 %, 0.1 → 13 %. À 0.05, l'écart entre deux rafraîchissements va de 0,4 s en
+    # début d'énoncé à 0,8 s au bout de 8 s. Ne pas trop monter : à la valeur choisie
+    # du temps de Whisper, il atteignait 4,4 s et le direct était poussif.
+    # 0 = cadence fixe.
+    partial_growth_factor: float = 0.05
     # Adaptive threshold: lifts speech_threshold above the noise floor in noisy rooms.
     # Effective threshold = max(speech_threshold, p95(non_speech_conf) + adaptive_margin).
     adaptive_threshold: bool = True

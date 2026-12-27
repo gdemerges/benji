@@ -123,7 +123,7 @@
 - `postprocessing.py` — nettoyage grammaire/ponctuation appliqué après la passe finale. En `fr`, **typographie française** (`french_typography`, pure, idempotente) : espace fine insécable avant `; ! ?`, insécable avant `:` et dans « » — insécables pour qu'un retour à la ligne de l'overlay ne laisse jamais un « ? » seul. `14:30` et `?!` épargnés. Filtre d'hallucinations en **deux familles** : les crédits de sous-titrage (jamais prononcés en réunion) valent n'importe où ; les formules de fin (« merci à tous », « à la prochaine »…) seulement si elles sont **tout** le texte — les chercher en sous-chaîne jetait les phrases d'ouverture et de clôture de réunion. Répétition dégénérée : 6 fois le même mot (« non non non non » est humain).
 - **Contexte après coupure forcée** : un message de `transcribe_queue` peut porter `context_s` (cf. `benji/audio/CLAUDE.md`). `drop_context_words` (pure) retire les mots dont le milieu tombe dans ce contexte ; les horodatages restent relatifs au tampon complet, même base de temps que les étendues de diarisation.
 
-`VADConfig.partial_growth_factor` est à 0 (cadence fixe) : le frein progressif protégeait du coût de Whisper et ne faisait plus que rendre le direct poussif.
+`VADConfig.partial_growth_factor` est à 0,05 : l'écart entre deux passes partielles va de 0,4 s à 0,8 s en fin d'énoncé, pour un tiers de GPU en moins (24 → 16 % d'occupation mesurés). Les partielles font ~90 % du calcul ; bien plus haut, le direct redevient poussif (4,4 s d'écart du temps de Whisper).
 
 ## Banc de non-régression (`benji/bench/`)
 
