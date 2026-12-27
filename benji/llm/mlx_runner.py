@@ -39,13 +39,18 @@ from __future__ import annotations
 
 import logging
 import threading
-from queue import Queue
+from queue import Empty, Queue
 
 from benji.mlx_memory import limit_cache
 
 log = logging.getLogger(__name__)
 
 _STOP = object()
+
+# Sans travail pendant ce temps, les poids mlx-lm sont rendus (~830 Mo) : nommer
+# une réunion prend deux secondes, les garder jusqu'à la fermeture ne sert à
+# rien. Les recharger coûte 0,3 s tant que le fichier est dans le cache disque.
+IDLE_RELEASE_S = 120.0
 
 
 class _Result:
@@ -109,12 +114,25 @@ def _claim_generation_stream() -> None:
         log.warning("Stream de génération mlx-lm non réattribué (%s)", e)
 
 
+def _release_idle_models() -> None:
+    from benji.llm import model_cache
+
+    model_cache.release()
+
+
 def _loop() -> None:
     claimed = False
+    idle = True  # rien à rendre tant qu'aucun travail n'est passé
     while True:
-        job = _queue.get()
+        try:
+            job = _queue.get(timeout=None if idle else IDLE_RELEASE_S)
+        except Empty:
+            _release_idle_models()
+            idle = True
+            continue
         if job is _STOP:
             break
+        idle = False
         fn, args, kwargs, result = job
         if not claimed:
             # Au premier travail seulement : importer mlx_lm coûte plusieurs
@@ -126,6 +144,9 @@ def _loop() -> None:
             result.set(fn(*args, **kwargs))
         except BaseException as e:  # noqa: BLE001 — relancé chez le demandeur
             result.fail(e)
+        # Sans quoi ce cadre garde le modèle (dans `args` ou `result`) jusqu'au
+        # travail suivant, et vider le cache ne libérerait rien.
+        del job, fn, args, kwargs, result
 
 
 def _ensure_thread() -> threading.Thread:

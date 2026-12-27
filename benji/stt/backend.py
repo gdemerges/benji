@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
@@ -223,6 +224,19 @@ class WhisperBackend:
                     yield {"text": text, "start": w.get("start"), "end": w.get("end")}
 
 
+    def release(self) -> None:
+        """Rend les ~1,5 Go de poids ; le prochain `transcribe` les recharge
+        (~1 s). À appeler depuis le thread qui décode."""
+        if self._mlx is None:
+            return
+        from mlx_whisper.transcribe import ModelHolder
+
+        ModelHolder.model = None
+        ModelHolder.model_path = None
+        self._mlx = None
+        log.info("Whisper déchargé (inactif)")
+
+
 def _faster_whisper_device(has_cuda: bool) -> tuple[str, str]:
     """Device et type de calcul — pure, pour se tester sans `ctranslate2`.
 
@@ -297,6 +311,12 @@ class FasterWhisperBackend:
         yield from _words_from_segments(segments)
 
 
+# Sans rattrapage pendant ce temps, Whisper rend ses poids. Un seul bruit que
+# Parakeet ne sait pas lire suffit à les charger : sans déchargement, l'économie
+# du chargement paresseux ne survivait pas à la première toux.
+WHISPER_IDLE_RELEASE_S = 300.0
+
+
 class HybridFinalBackend:
     """Parakeet d'abord, Whisper **seulement si la langue a dérivé**.
 
@@ -332,6 +352,32 @@ class HybridFinalBackend:
         self.slow = slow
         self.language = language
         self._pool: ThreadPoolExecutor | None = None
+        self._idle_timer: threading.Timer | None = None
+
+    def _arm_idle_release(self) -> None:
+        """(Ré)arme le déchargement de Whisper après le dernier rattrapage."""
+        if not hasattr(self.slow, "release"):
+            return
+        self._cancel_idle_release()
+        self._idle_timer = threading.Timer(WHISPER_IDLE_RELEASE_S, self._release_slow)
+        self._idle_timer.daemon = True
+        self._idle_timer.start()
+
+    def _cancel_idle_release(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _release_slow(self) -> None:
+        # Sur le worker de Whisper : jamais pendant un décodage, et c'est lui qui
+        # possède les tableaux.
+        pool = self._pool
+        if pool is None:
+            return
+        try:
+            pool.submit(self.slow.release)
+        except RuntimeError:  # pool arrêté entre-temps : l'app se ferme
+            pass
 
     def _slow_pool(self) -> ThreadPoolExecutor:
         if self._pool is None:
@@ -358,9 +404,12 @@ class HybridFinalBackend:
             log.warning("Repli Whisper impossible (%s) — on garde Parakeet", e)
             yield from words
             return
+        finally:
+            self._arm_idle_release()
         yield from (rescued or words)
 
     def shutdown(self) -> None:
+        self._cancel_idle_release()
         if self._pool is not None:
             self._pool.shutdown(wait=False)
             self._pool = None

@@ -51,18 +51,13 @@ def test_corrector_and_summarizer_share_one_copy(fake_mlx):
 
     assert corrector.MODEL_ID == summarizer.MODEL_ID
 
-    corrector._model = None
-    corrector._tokenizer = None
     corrector._load_failed = False
 
-    assert corrector._ensure_loaded() is True
+    corrector_model, _ = corrector._load()
     summarizer_model, _ = summarizer._get_model()
 
     assert fake_mlx == [corrector.MODEL_ID]  # un seul chargement pour les deux
-    assert corrector._model is summarizer_model
-
-    corrector._model = None
-    corrector._tokenizer = None
+    assert corrector_model is summarizer_model
 
 
 def test_distinct_ids_are_cached_separately(fake_mlx):
@@ -113,12 +108,10 @@ def test_corrector_latches_off_after_a_failure(fake_mlx):
         raise RuntimeError("indisponible")
 
     sys.modules["mlx_lm"].load = boom
-    corrector._model = None
-    corrector._tokenizer = None
     corrector._load_failed = False
 
-    assert corrector._ensure_loaded() is False
-    assert corrector._ensure_loaded() is False
+    assert corrector._load() is None
+    assert corrector._load() is None
     assert corrector._load_failed is True
     # Repli silencieux : le texte brut ressort intact.
     assert corrector.correct("bonjour tout le monde") == "bonjour tout le monde"

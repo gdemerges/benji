@@ -63,8 +63,19 @@ def is_loaded(model_id: str) -> bool:
     return model_id in _cache
 
 
+def release() -> None:
+    """Oublie les poids après une période sans génération (cf. mlx_runner).
+
+    **Sans verrou, exprès** : appelée sur le fil MLX, alors que `load` tient
+    `_lock` en attendant ce même fil — le prendre ici serait un interblocage. Un
+    appelant qui vient d'obtenir le modèle garde sa propre référence.
+    """
+    if _cache:
+        _cache.clear()
+        log.info("Modèle de langage déchargé (inactif)")
+
+
 def clear() -> None:
-    """Vide le cache. Réservé aux tests — libérer les poids en cours de session
-    ne sert à rien tant que les deux consommateurs peuvent revenir."""
+    """Vide le cache. Réservé aux tests ; en session, cf. `release`."""
     with _lock:
         _cache.clear()

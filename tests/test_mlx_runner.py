@@ -135,3 +135,43 @@ def test_the_generation_stream_is_claimed_by_the_runner_thread(monkeypatch):
 
 def test_arguments_and_return_value_pass_through():
     assert mlx_runner.run(lambda a, b=0: a + b, 2, b=3) == 5
+
+
+def test_les_poids_inactifs_sont_rendus(monkeypatch):
+    """Le modèle ne sert qu'à nommer la réunion : le garder jusqu'à la fermeture
+    coûtait ~830 Mo. Vérifié par référence faible — vider le cache ne suffit pas
+    si le fil garde le dernier résultat dans son cadre."""
+    import gc
+    import time
+    import weakref
+
+    from benji.llm import model_cache
+
+    class _Weights:
+        pass
+
+    refs = []
+
+    def load(model_id):
+        weights = _Weights()
+        refs.append(weakref.ref(weights))
+        return (weights, "tokenizer")
+
+    module = types.ModuleType("mlx_lm")
+    module.load = load
+    monkeypatch.setitem(sys.modules, "mlx_lm", module)
+    monkeypatch.setattr(mlx_runner, "IDLE_RELEASE_S", 0.05)
+    model_cache.clear()
+
+    model_cache.load("qwen")
+    deadline = time.monotonic() + 5
+    while model_cache.is_loaded("qwen") and time.monotonic() < deadline:
+        time.sleep(0.01)
+    gc.collect()
+
+    assert not model_cache.is_loaded("qwen")
+    assert refs[0]() is None
+
+    model_cache.load("qwen")  # et il revient à la demande
+    assert len(refs) == 2
+    model_cache.clear()

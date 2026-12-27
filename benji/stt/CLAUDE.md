@@ -33,6 +33,10 @@
   maximale, si l'hybride décevait en réunion) ; `"parakeet"` réutilise le moteur
   des partielles sans aucune garantie de langue.
 
+  **Whisper se décharge** après 5 min sans rattrapage (`WHISPER_IDLE_RELEASE_S`,
+  ~1,5 Go rendus, ~1 s pour le recharger) : un bruit que Parakeet ne sait pas lire
+  suffit à le charger, et il restait ensuite jusqu'à la fermeture.
+
   **Whisper tourne sur un thread dédié au backend**, créé une fois pour toutes :
   chargé depuis le thread STT, il deviendrait inutilisable si le superviseur
   relançait ce thread après un incident (même piège MLX que ci-dessous).

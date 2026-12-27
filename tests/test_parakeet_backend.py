@@ -356,3 +356,48 @@ def test_whisper_ne_charge_pas_ses_poids_a_la_construction(monkeypatch):
 
     assert backend._mlx is None
     assert backend.eager_warmup is False
+
+
+def test_whisper_inactif_est_decharge_sur_son_thread(monkeypatch):
+    """Un seul rattrapage chargeait 1,5 Go jusqu'à la fermeture de l'app."""
+    import threading
+
+    from benji.stt.backend import HybridFinalBackend
+
+    monkeypatch.setattr(backend_mod, "WHISPER_IDLE_RELEASE_S", 0.05)
+    released = threading.Event()
+    threads = []
+
+    class _Slow:
+        name = "whisper"
+
+        def transcribe(self, audio):
+            threads.append(threading.current_thread())
+            yield {"text": "ok", "start": None, "end": None}
+
+        def release(self):
+            threads.append(threading.current_thread())
+            released.set()
+
+    fast = _Recorder("parakeet", "the utility devient also the chef")
+    hybrid = HybridFinalBackend(fast, _Slow(), "fr")
+    list(hybrid.transcribe([0.0] * 16000))
+
+    assert released.wait(5)
+    assert threads[0] is threads[1]
+    hybrid.shutdown()
+
+
+def test_la_fermeture_annule_le_dechargement():
+    from benji.stt.backend import HybridFinalBackend
+
+    slow = _Recorder("whisper", "ok")
+    slow.release = lambda: None
+    hybrid = HybridFinalBackend(_Recorder("parakeet", ""), slow, "fr")
+    list(hybrid.transcribe([0.0] * 16000))
+    timer = hybrid._idle_timer
+
+    hybrid.shutdown()
+
+    assert timer.finished.is_set()
+    assert hybrid._idle_timer is None
